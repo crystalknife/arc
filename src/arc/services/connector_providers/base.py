@@ -8,7 +8,9 @@ typed records; malformed or unexpected responses fail closed with
 controlled errors. Credentials are never serialized or logged.
 """
 
+import json
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any, List, Optional, Protocol, Tuple
 
 from arc.domain.models import ConnectorProvider
@@ -24,6 +26,10 @@ class ProviderValidationError(ProviderError):
 
 class ProviderAuthError(ProviderError):
     """Raised when the provider rejects the supplied credential."""
+
+
+class ProviderReconnectError(ProviderAuthError):
+    """Raised when only a person can restore the access, by connecting the provider again."""
 
 
 class ProviderRateLimitError(ProviderError):
@@ -57,6 +63,39 @@ def parse_provider_json(response: Any) -> Any:
         return response.json()
     except ValueError as exc:
         raise ProviderResponseError("Provider returned a non-JSON response") from exc
+
+
+def retry_after_seconds(response: Any) -> Optional[float]:
+    """The wait a provider asks for, when it says so in seconds."""
+    try:
+        return float(response.headers["Retry-After"])
+    except (KeyError, ValueError):
+        return None
+
+
+def decode_cursor(cursor: Optional[str], *required: str) -> dict:
+    """Read a cursor that an adapter wrote as a JSON object of strings.
+
+    One it did not write, for example before an update of ARC, means: read from the beginning.
+    """
+    if cursor is None:
+        return {}
+    try:
+        value = json.loads(cursor)
+    except ValueError as exc:
+        raise ProviderCursorExpired("The cursor is not readable") from exc
+    if not isinstance(value, dict) or not all(isinstance(value.get(key), str) for key in required):
+        raise ProviderCursorExpired("The cursor is not readable")
+    return value
+
+
+def earlier(timestamp: str, by: timedelta) -> str:
+    """An ISO timestamp moved back, so the next read overlaps this one."""
+    try:
+        moved = datetime.fromisoformat(timestamp) - by
+    except (ValueError, OverflowError) as exc:
+        raise ProviderResponseError("Provider sent an invalid timestamp") from exc
+    return moved.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @dataclass(frozen=True)

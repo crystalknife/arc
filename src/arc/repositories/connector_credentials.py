@@ -9,7 +9,10 @@ predicate on every statement rather than a filter applied afterwards, so
 no code path can reach an act credential while asking for a read one.
 """
 
-from typing import List, Optional
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from typing import AsyncGenerator, Dict, List, Optional
 
 import asyncpg
 
@@ -21,6 +24,30 @@ from arc.domain.models import (
     CredentialScope,
 )
 from arc.repositories import DEFAULT_LIST_LIMIT
+
+
+@dataclass
+class LockedCredential:
+    """A credential row nobody else can change until its transaction ends."""
+
+    conn: asyncpg.Connection
+    id: str
+    encrypted_credential: bytes
+    needs_reconnect: bool
+
+    async def replace(self, encrypted: bytes, key_version: int) -> None:
+        await self.conn.execute(
+            "UPDATE connector_credentials SET encrypted_credential = $2, key_version = $3 "
+            "WHERE id = $1",
+            self.id,
+            encrypted,
+            key_version,
+        )
+
+    async def refuse(self) -> None:
+        await self.conn.execute(
+            "UPDATE connector_credentials SET needs_reconnect = TRUE WHERE id = $1", self.id
+        )
 
 
 class PostgreSQLConnectorCredentialRepository:
@@ -96,7 +123,8 @@ class PostgreSQLConnectorCredentialRepository:
                 UPDATE connector_credentials
                 SET encrypted_credential = $1,
                     key_version = $2,
-                    rotated_at = $3
+                    rotated_at = $3,
+                    needs_reconnect = FALSE
                 WHERE tenant_id = $4 AND provider = $5 AND scope = $6
                 """,
                 credential.encrypted_credential,
@@ -129,6 +157,71 @@ class PostgreSQLConnectorCredentialRepository:
             )
             if result == "DELETE 0":
                 raise NotFoundError("Connector credential not found")
+
+    @asynccontextmanager
+    async def locked(
+        self, tenant_id: str, provider: str, scope: str
+    ) -> AsyncGenerator[Optional[LockedCredential], None]:
+        """Lock one credential for a refresh. What was written stays unless the block raises."""
+        async with self._db.transaction() as conn:
+            row = await conn.fetchrow(
+                "SELECT id, encrypted_credential, needs_reconnect FROM connector_credentials "
+                "WHERE tenant_id = $1 AND provider = $2 AND scope = $3 FOR UPDATE",
+                tenant_id,
+                provider,
+                scope,
+            )
+            yield LockedCredential(conn, **dict(row)) if row else None
+
+    async def states(self, tenant_id: str) -> Dict[tuple[str, str], bool]:
+        """(provider, scope) -> whether a person must connect it again."""
+        async with self._db._connection_pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT provider, scope, needs_reconnect FROM connector_credentials "
+                "WHERE tenant_id = $1",
+                tenant_id,
+            )
+        return {(row["provider"], row["scope"]): row["needs_reconnect"] for row in rows}
+
+    async def add_state(
+        self,
+        *,
+        state_hash: str,
+        tenant_id: str,
+        provider: str,
+        scope: str,
+        user_id: str,
+        session_hash: str,
+        encrypted_verifier: bytes,
+        expires_at: datetime,
+    ) -> None:
+        """Remember a sign-in that starts, and forget this company's old ones."""
+        async with self._db.transaction() as conn:
+            await conn.execute(
+                "DELETE FROM connector_oauth_states WHERE tenant_id = $1 AND expires_at < now()",
+                tenant_id,
+            )
+            await conn.execute(
+                "INSERT INTO connector_oauth_states (state_hash, tenant_id, provider, scope, "
+                "user_id, session_hash, encrypted_verifier, expires_at) "
+                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                state_hash,
+                tenant_id,
+                provider,
+                scope,
+                user_id,
+                session_hash,
+                encrypted_verifier,
+                expires_at,
+            )
+
+    async def take_state(self, state_hash: str) -> Optional[dict]:
+        """Return a started sign-in and delete it, so it works once. Needs the platform scope."""
+        async with self._db.transaction() as conn:
+            row = await conn.fetchrow(
+                "DELETE FROM connector_oauth_states WHERE state_hash = $1 RETURNING *", state_hash
+            )
+        return dict(row) if row else None
 
     async def create_audit(self, audit: ConnectorCredentialAudit) -> ConnectorCredentialAudit:
         """Persist a credential lifecycle audit record."""

@@ -65,3 +65,18 @@ class ConnectorService:
     async def delete_connector(self, context: TenantContext, connector_id: str) -> None:
         """Delete a connector configuration within a tenant."""
         await self.connector_repo.delete(connector_id, context.tenant_id)
+
+    async def switch_off(self, context: TenantContext, connector_id: str) -> None:
+        """Stop reading and acting, for a connector that is about to be deleted."""
+        await self.connector_repo.set_status(
+            connector_id, context.tenant_id, ConnectorStatus.INACTIVE
+        )
+
+    async def set_schedule(
+        self, context: TenantContext, connector_id: str, sync_minutes: int
+    ) -> ConnectorConfig:
+        return await self.connector_repo.set_schedule(connector_id, context.tenant_id, sync_minutes)
+
+    async def resume_provider(self, context: TenantContext, provider: ConnectorProvider) -> None:
+        """A provider was connected (again), so its connectors read from the beginning."""
+        await self.connector_repo.resume_provider(context.tenant_id, provider.value)

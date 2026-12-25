@@ -200,7 +200,7 @@ class TestConnectorSyncFailurePaths:
         config = _config()
         connector_repo.get_by_id.return_value = config
         credential_service = AsyncMock()
-        credential_service.resolve_credential.side_effect = RuntimeError("connection failed")
+        credential_service.provider_credential.side_effect = RuntimeError("connection failed")
         service = ConnectorSyncService(
             connector_repo=connector_repo,
             sync_repo=sync_repo,
@@ -256,7 +256,7 @@ class TestConnectorSyncFailurePaths:
         class ExplodingAdapter:
             provider = ConnectorProvider.GITHUB
 
-            async def fetch(self, credential, target, limit=25):
+            async def fetch(self, credential, target, cursor=None, limit=100):
                 raise error
 
         service = _service(
@@ -305,7 +305,7 @@ class TestConnectorSyncFailurePaths:
         class ExplodingAdapter:
             provider = ConnectorProvider.GITHUB
 
-            async def fetch(self, credential, target, limit=25):
+            async def fetch(self, credential, target, cursor=None, limit=100):
                 raise ProviderTransportError("upstream exploded")
 
         service = _service(
@@ -348,7 +348,7 @@ class TestConnectorSyncPiiIntegration:
         class PiiProvider:
             provider = ConnectorProvider.GITHUB
 
-            async def fetch(self, credential, target, limit=25):
+            async def fetch(self, credential, target, cursor=None, limit=100):
                 return ProviderFetchResult(
                     provider=self.provider,
                     records=[
@@ -410,7 +410,7 @@ class TestConnectorSyncPiiIntegration:
         class PiiProvider:
             provider = ConnectorProvider.GITHUB
 
-            async def fetch(self, credential, target, limit=25):
+            async def fetch(self, credential, target, cursor=None, limit=100):
                 return ProviderFetchResult(
                     provider=self.provider,
                     records=[
@@ -474,7 +474,7 @@ class TestConnectorSyncPiiIntegration:
         class SecretProvider:
             provider = ConnectorProvider.GITHUB
 
-            async def fetch(self, credential, target, limit=25):
+            async def fetch(self, credential, target, cursor=None, limit=100):
                 return ProviderFetchResult(
                     provider=self.provider,
                     records=[
@@ -579,7 +579,7 @@ class TestConnectorGrammarWiring:
         class MetadataProvider:
             provider = ConnectorProvider.GITHUB
 
-            async def fetch(self, credential, target, limit=25):
+            async def fetch(self, credential, target, cursor=None, limit=100):
                 return ProviderFetchResult(
                     provider=self.provider,
                     records=[
@@ -766,7 +766,7 @@ class TestConnectorSyncRepeatedSyncDeduplication:
         class SingleRecordProvider:
             provider = ConnectorProvider.GITHUB
 
-            async def fetch(self, credential, target, limit=25):
+            async def fetch(self, credential, target, cursor=None, limit=100):
                 return ProviderFetchResult(
                     provider=self.provider,
                     records=[

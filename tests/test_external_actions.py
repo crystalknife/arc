@@ -24,6 +24,7 @@ from arc.domain.models import (
     TenantContext,
     UserRole,
 )
+from arc.services.connector_providers import ProviderCredential
 from arc.services.connector_providers.fake import (
     FAILURE_AUTH,
     FAILURE_RATE_LIMIT,
@@ -77,11 +78,12 @@ class _FakeCredentialService:
     read_token: Optional[str] = READ_TOKEN
     asked: Optional[list] = None
 
-    async def resolve_credential(self, tenant_id, provider, scope=CredentialScope.READ):
+    async def provider_credential(self, tenant_id, provider, scope, rejected=None):
         if self.asked is None:
             self.asked = []
         self.asked.append((tenant_id, provider.value, scope.value))
-        return self.act_token if scope == CredentialScope.ACT else self.read_token
+        token = self.act_token if scope == CredentialScope.ACT else self.read_token
+        return ProviderCredential(provider=provider, token=token) if token else None
 
 
 class _FakeCapabilityService:

@@ -6,8 +6,10 @@ made. Responses are validated into typed records; GraphQL error blocks
 fail closed.
 """
 
+import json
 import re
-from typing import Any, List, Optional
+from datetime import timedelta
+from typing import Any, Optional
 
 import httpx
 
@@ -21,7 +23,10 @@ from arc.services.connector_providers.base import (
     ProviderResponseError,
     ProviderTransportError,
     ProviderValidationError,
+    decode_cursor,
+    earlier,
     parse_provider_json,
+    retry_after_seconds,
 )
 from arc.services.connector_providers.targets import assert_approved_provider_url
 
@@ -31,14 +36,28 @@ _LINEAR_TEAM_RE = re.compile(r"^[A-Za-z0-9-]{1,16}$")
 
 _DEFAULT_TIMEOUT = httpx.Timeout(10.0)
 
+_BEGINNING = "1970-01-01T00:00:00Z"
+_OVERLAP = timedelta(minutes=5)
+
 _TEAM_ISSUES_QUERY = """
-query TeamIssues($teamKey: String!, $first: Int!) {
+query TeamIssues(
+  $teamKey: String!, $first: Int!, $after: String, $since: DateTimeOrDuration!
+) {
   issues(
     first: $first
+    after: $after
     orderBy: updatedAt
-    filter: { team: { key: { eqIgnoreCase: $teamKey } } }
+    includeArchived: true
+    filter: { team: { key: { eqIgnoreCase: $teamKey } }, updatedAt: { gte: $since } }
   ) {
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
     nodes {
+      id
+      trashed
+      updatedAt
       identifier
       title
       description
@@ -70,20 +89,48 @@ class LinearProviderAdapter:
         self,
         credential: ProviderCredential,
         target: str,
-        limit: int = 25,
+        cursor: Optional[str] = None,
+        limit: int = 100,
     ) -> ProviderFetchResult:
+        """Read issues from the last changed one back to where the last read started.
+
+        shortcut: an issue that moves to a team ARC does not read keeps its last text until
+        everything is read again. Use Linear's webhooks if that matters.
+        """
         validate_linear_target(target)
+        position = decode_cursor(cursor, "since")
+        since = position.get("since", _BEGINNING)
         headers = {
             "Authorization": credential.token,
             "Content-Type": "application/json",
         }
         body = {
             "query": _TEAM_ISSUES_QUERY,
-            "variables": {"teamKey": target, "first": max(1, min(int(limit), 100))},
+            "variables": {
+                "teamKey": target,
+                "first": max(1, min(int(limit), 100)),
+                "after": position.get("after"),
+                "since": since,
+            },
         }
         response = await self._request("POST", LINEAR_GRAPHQL_URL, headers=headers, json=body)
-        payload = parse_provider_json(response)
-        return ProviderFetchResult(provider=self.provider, records=_parse_linear_issues(payload))
+        issues = _linear_issues(parse_provider_json(response))
+        nodes = issues["nodes"]
+        # The last change is on the first page; what changes meanwhile is read next time.
+        newest = position.get("newest") or (nodes[0].get("updatedAt") if nodes else None)
+        page_info = issues.get("pageInfo") or {}
+        after = {"since": since}
+        if page_info.get("hasNextPage"):
+            after |= {"after": page_info.get("endCursor"), "newest": newest}
+        elif newest:
+            after["since"] = earlier(newest, _OVERLAP)
+        return ProviderFetchResult(
+            provider=self.provider,
+            records=[_parse_linear_issue(node) for node in nodes if not node.get("trashed")],
+            cursor=json.dumps(after),
+            has_more=bool(page_info.get("hasNextPage")),
+            deleted=tuple(_source_id(node) for node in nodes if node.get("trashed")),
+        )
 
     async def _request(self, method: str, url: str, **kwargs):
         assert_approved_provider_url(self.provider, url)
@@ -102,10 +149,12 @@ class LinearProviderAdapter:
             if owns_client:
                 await client.aclose()
 
+        if response.status_code == 429 or _is_rate_limited(response):
+            raise ProviderRateLimitError(
+                "Linear rate limit exceeded", retry_after_seconds(response)
+            )
         if response.status_code in (401, 403):
             raise ProviderAuthError("Linear authentication failed")
-        if response.status_code == 429:
-            raise ProviderRateLimitError("Linear rate limit exceeded")
         if response.status_code >= 500:
             raise ProviderTransportError("Linear service unavailable")
         if response.status_code != 200:
@@ -113,8 +162,18 @@ class LinearProviderAdapter:
         return response
 
 
-def _parse_linear_issues(payload: Any) -> List[ProviderRecord]:
-    """Validate a Linear GraphQL response into typed records."""
+def _is_rate_limited(response: httpx.Response) -> bool:
+    """Linear names the limit in the body, and has sent it with status 400."""
+    if response.status_code not in (200, 400):
+        return False
+    try:
+        return response.json()["errors"][0]["extensions"]["code"] == "RATELIMITED"
+    except (ValueError, KeyError, IndexError, TypeError):
+        return False
+
+
+def _linear_issues(payload: Any) -> dict:
+    """Validate the envelope of a Linear GraphQL response."""
     if not isinstance(payload, dict):
         raise ProviderResponseError("Linear response must be an object")
     if payload.get("errors"):
@@ -126,28 +185,32 @@ def _parse_linear_issues(payload: Any) -> List[ProviderRecord]:
     if not isinstance(issues, dict):
         raise ProviderResponseError("Linear issues must be an object")
     nodes = issues.get("nodes")
-    if not isinstance(nodes, list):
-        raise ProviderResponseError("Linear issue nodes must be a list")
+    if not isinstance(nodes, list) or not all(isinstance(node, dict) for node in nodes):
+        raise ProviderResponseError("Linear issue nodes must be a list of objects")
+    return issues
 
-    records: List[ProviderRecord] = []
-    for node in nodes:
-        if not isinstance(node, dict):
-            raise ProviderResponseError("Linear issue must be an object")
-        identifier = node.get("identifier")
-        title = node.get("title")
-        if not isinstance(identifier, str) or not identifier:
-            raise ProviderResponseError("Linear issue is missing its identifier")
-        if not isinstance(title, str) or not title:
-            raise ProviderResponseError("Linear issue is missing its title")
-        description = node.get("description") or ""
-        url = node.get("url")
-        content = f"{identifier}: {title}\n\n{description}".strip()
-        records.append(
-            ProviderRecord(
-                source_id=f"linear-{identifier}",
-                title=title,
-                content=content,
-                url=str(url) if url else None,
-            )
-        )
-    return records
+
+def _source_id(node: dict) -> str:
+    """The id, because the readable key changes with the team or its name."""
+    issue_id = node.get("id")
+    if not isinstance(issue_id, str) or not issue_id:
+        raise ProviderResponseError("Linear issue is missing its id")
+    return f"linear-{issue_id}"
+
+
+def _parse_linear_issue(node: dict) -> ProviderRecord:
+    identifier = node.get("identifier")
+    title = node.get("title")
+    if not isinstance(identifier, str) or not identifier:
+        raise ProviderResponseError("Linear issue is missing its identifier")
+    if not isinstance(title, str) or not title:
+        raise ProviderResponseError("Linear issue is missing its title")
+    description = node.get("description") or ""
+    url = node.get("url")
+    return ProviderRecord(
+        source_id=_source_id(node),
+        legacy_source_id=f"linear-{identifier}",
+        title=title,
+        content=f"{identifier}: {title}\n\n{description}".strip(),
+        url=str(url) if url else None,
+    )
