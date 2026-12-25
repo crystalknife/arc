@@ -118,7 +118,7 @@ export default function App() {
           <Route path="home" element={<Navigate to="/app" replace />} />
           <Route path="tenants" element={<Navigate to="/platform/tenants" replace />} />
           <Route path="users" element={<Navigate to="/platform/users" replace />} />
-          <Route path="connectors" element={<Navigate to="/platform/dashboard" replace />} />
+          <Route path="connectors" element={<WorkspaceDispatch to="connectors" />} />
           <Route path="agents" element={<Navigate to="/platform/dashboard" replace />} />
           <Route path="observability" element={<Navigate to="/platform/observability" replace />} />
 

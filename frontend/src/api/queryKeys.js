@@ -36,6 +36,7 @@ export const queryKeys = {
   ],
   tools: (tenantId) => ['tenants', tenantId, 'tools'],
   connectors: (tenantId) => ['tenants', tenantId, 'connectors'],
+  connectorProviders: (tenantId) => ['tenants', tenantId, 'connectors', 'providers'],
   job: (tenantId, jobId) => ['tenants', tenantId, 'jobs', jobId],
   webhookEvents: (tenantId) => ['tenants', tenantId, 'webhooks', 'events'],
   observabilityTenant: (tenantId, hours) => [
