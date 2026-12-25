@@ -66,6 +66,7 @@ ALL_PROVIDERS = {
     ConnectorProvider.SLACK,
     ConnectorProvider.LINEAR,
     ConnectorProvider.GOOGLE_DRIVE,
+    ConnectorProvider.GMAIL,
 }
 
 

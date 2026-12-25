@@ -36,4 +36,5 @@ def _google(scope: str) -> OAuthProvider:
 
 OAUTH_PROVIDERS: Dict[ConnectorProvider, OAuthProvider] = {
     ConnectorProvider.GOOGLE_DRIVE: _google("drive.readonly"),
+    ConnectorProvider.GMAIL: _google("gmail.readonly"),
 }

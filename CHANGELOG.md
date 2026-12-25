@@ -17,6 +17,8 @@ ARC moves from a team project to a single maintainer.
 
 ### Added
 
+- Google Drive and Gmail connectors read one folder or shared drive, and the conversations under one mail label, and follow
+  changes and removals. They need their own Google app, and have not been run against live accounts yet.
 - Skills are typed data that ARC runs itself: inputs, checks, decisions, approvals, tool calls, outputs and final conditions.
   Before, a caller had to send the tool calls and vouch for the preconditions.
 - Five demo skills with their source documents in a development start, and an evaluation of what they decide.

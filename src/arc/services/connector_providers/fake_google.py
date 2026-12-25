@@ -9,6 +9,7 @@ from arc.services.connector_providers.base import (
     ProviderRecord,
 )
 from arc.services.connector_providers.fake import _FakeAdapter
+from arc.services.connector_providers.gmail import validate_gmail_target
 from arc.services.connector_providers.google_drive import validate_drive_target
 
 
@@ -61,4 +62,36 @@ class FakeGoogleDriveProvider(_FakeHistory):
             _drive_file(target, 3, "Support hours", "Support answers from 9 to 17."),
         ]
         changed = _drive_file(target, 1, "Refund policy", "Refunds are accepted within 14 days.")
+        return self._step(cursor, records, changed)
+
+
+def _mail(label: str, number: int, subject: str, text: str) -> ProviderRecord:
+    return ProviderRecord(
+        source_id=f"fake-thread-{number}",
+        title=subject,
+        content=f"Email conversation: {subject}\n\nFrom: customer@example.com\n\n{text}",
+        author="customer@example.com",
+        external_created_at="2026-02-10T09:00:00Z",
+        external_updated_at="2026-02-10T09:00:00Z",
+        container_id=label,
+    )
+
+
+class FakeGmailProvider(_FakeHistory):
+    provider = ConnectorProvider.GMAIL
+
+    async def fetch(
+        self,
+        credential: ProviderCredential,
+        target: str,
+        cursor: Optional[str] = None,
+        limit: int = 100,
+    ) -> ProviderFetchResult:
+        validate_gmail_target(target)
+        records = [
+            _mail(target, 1, "Question about billing", "When is the invoice sent?"),
+            _mail(target, 2, "Trial request", "Can we try the product for a week?"),
+            _mail(target, 3, "Delivery date", "Please confirm the delivery date."),
+        ]
+        changed = _mail(target, 1, "Question about billing", "The invoice is sent on the first.")
         return self._step(cursor, records, changed)
