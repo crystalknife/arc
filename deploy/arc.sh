@@ -20,6 +20,10 @@ Usage: deploy/arc.sh <command>
   setup [--domain NAME] [--admin-email EMAIL] [--google-client-id ID]
         [--provider workers_ai|openrouter] [--cloudflare-account-id ID] [--llm-model NAME]
         [--http-port N] [--https-port N] [--version X.Y.Z]
+  update [--version X.Y.Z]     back up, switch to the new version, go back if it does not start
+  rollback [--yes]             return to the version and data from before the last update
+  backup                       write a checked backup to deploy/backups
+  restore FILE [--yes]         replace all data with a backup
   status                       address, version, latest backup and containers
 Secrets are asked for, or read from GOOGLE_CLIENT_SECRET, CLOUDFLARE_AI_TOKEN,
 OPENROUTER_API_KEY and OPENAI_API_KEY. They are never taken as options.
@@ -73,7 +77,7 @@ need_docker() {
 
 require_setup() {
     need_docker
-    [ -f "$ENV_FILE" ] && load_release || die "Not set up yet. Run: deploy/arc.sh setup"
+    if [ ! -f "$ENV_FILE" ] || ! load_release; then die "Not set up yet. Run: deploy/arc.sh setup"; fi
 }
 
 # One command at a time: a backup from cron must not run into an update.
@@ -83,8 +87,15 @@ lock() {
     trap on_exit EXIT
 }
 
+# Set while an update is switching versions, so that any way out of it goes back.
+SWITCHING=''
 on_exit() {
     local code=$?
+    if [ -n "$SWITCHING" ]; then
+        SWITCHING=''
+        go_back
+        code=1
+    fi
     rmdir "$HOME_DIR/.lock"
     exit "$code"
 }
@@ -246,9 +257,171 @@ write_settings() {
     say "Wrote $ENV_FILE. Keep a copy somewhere safe: backups do not contain it."
 }
 
+pg() { compose exec -T postgres "$@"; }
+sql() { pg psql -U arc -v ON_ERROR_STOP=1 -q "$@"; }
+
+# Never recreates a running database: a backup comes before any change.
+start_database() { up --no-recreate postgres || die "The database did not start."; }
+
+# backup LABEL: writes a checked dump, prints its path and keeps the newest of that label.
+backup() {
+    local file keep i old=()
+    file=$BACKUPS/$1-$(date -u +%Y%m%d-%H%M%S).dump
+    mkdir -p "$BACKUPS" && owner_only "$BACKUPS" || return 1
+    # Reading the whole dump back also finds a truncated one, which --list alone does not.
+    if ! { pg pg_dump -U arc -d arc -Fc </dev/null >"$file.partial" &&
+        [ -s "$file.partial" ] &&
+        pg pg_restore --list <"$file.partial" | grep "TABLE DATA public tenants " >/dev/null &&
+        pg pg_restore -f /dev/null <"$file.partial"; }; then
+        rm -f "$file.partial"
+        return 1
+    fi
+    mv "$file.partial" "$file" || return 1
+    keep=$(setting "$ENV_FILE" ARC_BACKUP_KEEP)
+    # The names hold the time, so the glob lists the oldest first.
+    old=("$BACKUPS/$1"-*.dump)
+    for ((i = 0; i < ${#old[@]} - ${keep:-7}; i++)); do rm -f "${old[i]}"; done
+    say "$file"
+}
+
+# Loads a dump into a new database and then swaps the names, so a bad file changes nothing.
+# The database from before stays as arc_previous.
+restore_db() {
+    sql -d postgres <<'SQL' &&
+-- A backup holds one database, and roles belong to the server.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'arc_app') THEN
+        CREATE ROLE arc_app NOLOGIN NOBYPASSRLS;
+    END IF;
+END $$;
+DROP DATABASE IF EXISTS arc_restore WITH (FORCE);
+CREATE DATABASE arc_restore;
+SQL
+        pg pg_restore -U arc -d arc_restore --single-transaction <"$1" &&
+        [ "$(sql -d arc_restore -tAc 'SELECT count(*) > 0 FROM schema_migrations' </dev/null)" = t ] &&
+        sql -d postgres >/dev/null <<'SQL'
+DROP DATABASE IF EXISTS arc_previous WITH (FORCE);
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'arc';
+BEGIN;
+ALTER DATABASE arc RENAME TO arc_previous;
+ALTER DATABASE arc_restore RENAME TO arc;
+COMMIT;
+SQL
+}
+
+# confirm WORD FLAG "warning"
+confirm() {
+    say "$3"
+    [ "$2" = --yes ] && return
+    local typed=''
+    read -rp "Type $1 to continue: " typed || true
+    [ "$typed" = "$1" ] || die "Nothing changed."
+}
+
+cmd_backup() {
+    require_setup
+    lock
+    start_database
+    backup arc || die "The backup failed."
+}
+
+cmd_restore() {
+    local file=${1:-}
+    [ -f "$file" ] || die "Usage: deploy/arc.sh restore FILE [--yes]"
+    require_setup
+    lock
+    confirm restore "${2:-}" "This replaces all data with $file."
+    start_database
+    compose stop web arc
+    if ! restore_db "$file"; then
+        up || say "ARC did not start again. See: deploy/arc.sh status" >&2
+        die "The backup could not be restored. Your data is unchanged."
+    fi
+    up || die "Restored, but ARC did not start. The data from before is in the database arc_previous."
+    say "Restored $file. The data from before is kept in the database arc_previous."
+}
+
+# Removes images that no release refers to. A published image that is still in use stays.
+remove_images() {
+    local image
+    for image in "$@"; do
+        case $image in
+        "" | "$ARC_IMAGE" | "$ARC_WEB_IMAGE" | "${OLD_APP:-}" | "${OLD_WEB:-}") ;;
+        *) docker image rm "$image" >/dev/null 2>&1 || true ;;
+        esac
+    done
+}
+
+go_back() {
+    say "The new version did not become healthy. Going back to the previous one." >&2
+    compose logs --no-color --tail 30 arc web >&2 || true
+    local bad_app=$ARC_IMAGE bad_web=$ARC_WEB_IMAGE
+    use_images "$OLD_APP" "$OLD_WEB"
+    if compose stop web arc && restore_db "$DUMP" && up; then
+        remove_images "$bad_app" "$bad_web"
+        say "The update failed. The previous version runs again, with the data from before the update." >&2
+    else
+        say "The update failed, and so did going back. Your data is in $DUMP. See 'When it does not start' in docs/SELF-HOSTING.md." >&2
+    fi
+}
+
+cmd_update() {
+    local version='' new_app new_web stale_app stale_web
+    if [ $# -gt 0 ]; then
+        [ "$1" = --version ] && [ -n "${2:-}" ] || die "Usage: deploy/arc.sh update [--version X.Y.Z]"
+        version=$2
+    fi
+    require_setup
+    lock
+    OLD_APP=$ARC_IMAGE OLD_WEB=$ARC_WEB_IMAGE
+    stale_app=$(setting "$RELEASE" previous_app)
+    stale_web=$(setting "$RELEASE" previous_web)
+    make_images "$version" # the old version keeps running while this builds
+    new_app=$ARC_IMAGE new_web=$ARC_WEB_IMAGE
+    use_images "$OLD_APP" "$OLD_WEB"
+    start_database
+    compose stop web arc # nothing may write after the backup
+    if ! DUMP=$(backup update); then
+        up || true
+        die "The backup failed, so nothing was updated."
+    fi
+    use_images "$new_app" "$new_web"
+    SWITCHING=1
+    up || exit 1 # on_exit goes back
+    SWITCHING=''
+    write_release "$new_app" "$new_web" "$OLD_APP" "$OLD_WEB" "${DUMP##*/}"
+    remove_images "$stale_app" "$stale_web"
+    say "Updated to $new_app. To undo: deploy/arc.sh rollback"
+}
+
+cmd_rollback() {
+    local app web dump
+    require_setup
+    lock
+    app=$(setting "$RELEASE" previous_app)
+    web=$(setting "$RELEASE" previous_web)
+    dump=$BACKUPS/$(setting "$RELEASE" previous_backup)
+    [ -n "$app" ] && [ -f "$dump" ] || die "There is no earlier version to go back to."
+    docker image inspect "$app" "$web" >/dev/null 2>&1 || die "The previous images are no longer on this machine."
+    confirm rollback "${1:-}" "This returns to the version and data from before the last update ($dump). What was added since then leaves the app; it stays in the database arc_previous."
+    start_database
+    compose stop web arc
+    if ! restore_db "$dump"; then
+        up || true
+        die "The backup could not be restored. Nothing changed."
+    fi
+    local left_app=$ARC_IMAGE left_web=$ARC_WEB_IMAGE
+    use_images "$app" "$web"
+    write_release "$app" "$web"
+    up || die "Went back, but ARC did not start. The newer data is in the database arc_previous."
+    remove_images "$left_app" "$left_web"
+    say "Back on $app."
+}
+
 cmd_status() {
     require_setup
     local latest
+    # shellcheck disable=SC2012 # our own file names; ls sorts them by time
     latest=$(ls -1t "$BACKUPS"/*.dump 2>/dev/null | head -n 1) || true
     say "Address: $(setting "$ENV_FILE" FRONTEND_URL)"
     say "Version: $ARC_IMAGE"
@@ -260,6 +433,10 @@ command=${1:-help}
 [ $# -eq 0 ] || shift
 case $command in
 setup) cmd_setup "$@" ;;
+update) cmd_update "$@" ;;
+rollback) cmd_rollback "$@" ;;
+backup) cmd_backup ;;
+restore) cmd_restore "$@" ;;
 status) cmd_status ;;
 help | --help | -h) usage ;;
 *) usage >&2 && exit 2 ;;
