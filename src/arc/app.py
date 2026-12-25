@@ -39,6 +39,7 @@ from arc.services.approvals import HumanApprovalService
 from arc.services.capabilities import CapabilityService
 from arc.services.chunking import build_knowledge_chunker, get_chunking_settings
 from arc.services.connector_credentials import ConnectorCredentialService
+from arc.services.connector_oauth import ConnectorSignInService, check_oauth_settings
 from arc.services.connector_providers import (
     ConnectorCredentialStore,
     build_provider_registry,
@@ -266,9 +267,16 @@ class Application:
         # separated by CredentialScope inside the credential service.
         connector_settings = get_connector_settings()
         provider_registry = build_provider_registry(connector_settings)
+        check_oauth_settings()
         credential_service = build_credential_service(self.repositories)
         if credential_service is not None:
             self.services["connector_credential_service"] = credential_service
+            self.services["connector_sign_in_service"] = ConnectorSignInService(
+                self.repositories["connector_credentials"],
+                credential_service,
+                self.services["connector_service"],
+                self.services["tenant_context_service"],
+            )
 
         # External actions are available only when credential storage is
         # configured. Without CONNECTOR_ENCRYPTION_KEY there is nowhere to

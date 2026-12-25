@@ -57,7 +57,15 @@ def _env_int(name: str, default: int) -> int:
 
 # Paths matched by startswith — order matters for /auth/ prefix
 _AUTH_PREFIXES = ("/auth/",)
-_AUTH_EXACT = frozenset({"/auth/google", "/auth/callback", "/auth/logout", "/auth/logout-all"})
+_AUTH_EXACT = frozenset(
+    {
+        "/auth/google",
+        "/auth/callback",
+        "/auth/connectors/callback",
+        "/auth/logout",
+        "/auth/logout-all",
+    }
+)
 _WEBHOOK_PREFIX = "/webhooks/"
 
 

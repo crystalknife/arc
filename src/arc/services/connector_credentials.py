@@ -85,7 +85,7 @@ class ConnectorCredentialService:
         client: Optional[httpx.AsyncClient] = None,
     ):
         self._repo = credential_repo
-        self._encryption = encryption_service
+        self.encryption = encryption_service
         self._client = client
 
     async def create_credential(
@@ -110,7 +110,7 @@ class ConnectorCredentialService:
                 f"({scope.value}). Use rotate to update."
             )
 
-        encrypted, key_version = self._encryption.encrypt(plaintext_credential)
+        encrypted, key_version = self.encryption.encrypt(plaintext_credential)
 
         credential = ConnectorCredential(
             id=str(uuid.uuid4()),
@@ -167,7 +167,7 @@ class ConnectorCredentialService:
                 f"({scope.value}). Use create to add one."
             )
 
-        encrypted, key_version = self._encryption.encrypt(new_plaintext)
+        encrypted, key_version = self.encryption.encrypt(new_plaintext)
 
         credential = ConnectorCredential(
             id=existing.id,
@@ -293,7 +293,7 @@ class ConnectorCredentialService:
         # or invalid ciphertext) resolves to None. Anything else (DB,
         # pool, or unexpected errors) propagates to the caller.
         try:
-            return self._encryption.decrypt(credential.encrypted_credential)
+            return self.encryption.decrypt(credential.encrypted_credential)
         except EncryptionError:
             logger.error(
                 "Failed to decrypt credential for tenant=%s provider=%s",
@@ -334,7 +334,7 @@ class ConnectorCredentialService:
         async with self._repo.locked(tenant_id, provider.value, scope.value) as row:
             if row is None or row.needs_reconnect:
                 raise ProviderReconnectError("Connect this provider again")
-            tokens = parse_tokens(self._encryption.decrypt(row.encrypted_credential))
+            tokens = parse_tokens(self.encryption.decrypt(row.encrypted_credential))
             if tokens is None:
                 raise ProviderReconnectError("The credential was replaced meanwhile")
             if not tokens.expires_soon() and tokens.access_token != rejected:
@@ -344,7 +344,7 @@ class ConnectorCredentialService:
             except ProviderReconnectError as exc:
                 refused = exc
             else:
-                await row.replace(*self._encryption.encrypt(renewed.to_json()))
+                await row.replace(*self.encryption.encrypt(renewed.to_json()))
                 return renewed
             await row.refuse()
         logger.warning(

@@ -199,14 +199,12 @@ class ConnectorSignInService:
         self,
         repository,
         credential_service,
-        encryption_service,
         connector_service,
         tenant_contexts,
         client: Optional[httpx.AsyncClient] = None,
     ):
         self._repo = repository
         self._credentials = credential_service
-        self._encryption = encryption_service
         self._connectors = connector_service
         self._tenant_contexts = tenant_contexts
         self._client = client
@@ -234,7 +232,7 @@ class ConnectorSignInService:
             scope=scope.value,
             user_id=context.user_id,
             session_hash=_hash(session_id),
-            encrypted_verifier=self._encryption.encrypt(verifier)[0],
+            encrypted_verifier=self._credentials.encryption.encrypt(verifier)[0],
             expires_at=datetime.now(timezone.utc) + STATE_LIFETIME,
         )
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
@@ -283,7 +281,7 @@ class ConnectorSignInService:
             "grant_type": "authorization_code",
             "code": code,
             "redirect_uri": redirect_uri(),
-            "code_verifier": self._encryption.decrypt(started["encrypted_verifier"]),
+            "code_verifier": self._credentials.encryption.decrypt(started["encrypted_verifier"]),
         }
         try:
             tokens = await _request_tokens(provider, grant, self._client)
