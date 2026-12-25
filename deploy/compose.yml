@@ -59,8 +59,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
-      # Migrations run before the app answers.
-      start_period: 300s
+      # Migrations run before the app answers, and arc.sh decides how long to wait for them.
+      start_period: 1h
       start_interval: 2s
 
   web:

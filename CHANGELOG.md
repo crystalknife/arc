@@ -16,6 +16,8 @@ ARC moves from a team project to a single maintainer.
 
 ### Added
 
+- [Self-hosting](docs/SELF-HOSTING.md): `deploy/arc.sh setup` runs the web app and API on one address with HTTPS. The same
+  script adds and removes companies, backs up, restores, updates and rolls back. A version tag publishes the images.
 - Cloudflare Workers AI for answers and embeddings (`workers_ai`), within its free daily allowance.
 - A used-up AI allowance gives a clear message and `429` instead of a failure without a reason. An upload that meets it
   continues after the reset.

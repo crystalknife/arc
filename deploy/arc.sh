@@ -280,9 +280,11 @@ backup() {
     fi
     mv "$file.partial" "$file" || return 1
     keep=$(setting "$ENV_FILE" ARC_BACKUP_KEEP)
+    # Anything but a positive number would delete the backup just written.
+    [[ $keep =~ ^[1-9][0-9]*$ ]] || keep=7
     # The names hold the time, so the glob lists the oldest first.
     old=("$BACKUPS/$1"-*.dump)
-    for ((i = 0; i < ${#old[@]} - ${keep:-7}; i++)); do rm -f "${old[i]}"; done
+    for ((i = 0; i < ${#old[@]} - keep; i++)); do rm -f "${old[i]}"; done
     say "$file"
 }
 
@@ -428,6 +430,7 @@ cmd_company() {
     add)
         [ $# -eq 3 ] || die 'Usage: deploy/arc.sh company add "Company name" admin@example.com'
         require_setup
+        lock # or an update that goes back would silently undo it
         company add -- "$2" "$3"
         ;;
     remove)

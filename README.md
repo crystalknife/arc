@@ -109,6 +109,18 @@ cd frontend && npm run lint && npm test && npm run build   # web app
 npx playwright install chromium && npm run test:e2e        # browser tests; the stack must be running
 ```
 
+## Self-hosting
+
+On any machine with Docker, one command starts a production ARC: web app and API on one address, HTTPS for your domain,
+and real AI providers.
+
+```bash
+bash deploy/arc.sh setup
+```
+
+The same script adds a company, backs up, restores, and updates; an update that does not start goes back by itself, data
+included. [`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) has the requirements and the Google sign-in steps.
+
 ## The 13 modules
 
 ARC is planned as one product of thirteen modules. The status describes the code today, not the plan.
@@ -121,7 +133,7 @@ ARC is planned as one product of thirteen modules. The status describes the code
 | 4 | Secure RAG | Partial | PDF, Word and text ingestion, hybrid search, citations, tenant filter | Permissions per document, audit log of questions |
 | 5 | Customer health dashboard | Early | Usage summary, component health | Adoption, SLA targets, alerts |
 | 6 | Webhook engine | Partial | Signatures, idempotency, retries, dead letters | Payload reaches the skill, outbound webhooks |
-| 7 | One-click deployment | Early | Container image | Hosting, provisioning, migrations, backups, rollback |
+| 7 | One-click deployment | Partial | Self-hosting with one command, HTTPS, adding companies, backups, updates with rollback | Updates without downtime, more than one machine, encrypted backups |
 | 8 | PII redaction | Partial | Masking before storage and of questions | Compliance log, export and erasure |
 | 9 | Incident response | Early | Structured logs with request ids | Tracing, incidents, post-mortems, customer messages |
 | 10 | Metering and billing | Early | API and model usage recorded per tenant | Metered features, Stripe |
@@ -168,6 +180,7 @@ src/arc/
 └── db/migrations/    The database schema, one numbered file per change
 frontend/             The web app and its browser tests (React, Vite, Tailwind, Playwright)
 tests/                Backend tests; tests/evaluation covers AI behaviour
+deploy/               Production compose file, web server and the arc.sh script
 demo/                 Documents of a fictional company, with questions and expected answers
 docs/                 Product, architecture, capabilities, evaluation and decisions
 scripts/              Measurement scripts
@@ -183,6 +196,7 @@ scripts/              Measurement scripts
 | Asking questions, skills, agent tools, approvals | [`ASK_ARC.md`](docs/capabilities/ASK_ARC.md), [`SKILLS.md`](docs/capabilities/SKILLS.md), [`AGENT_TOOLS.md`](docs/capabilities/AGENT_TOOLS.md), [`APPROVALS.md`](docs/capabilities/APPROVALS.md) |
 | Measurements | [`PII_SPACY_MODEL.md`](docs/evaluation/PII_SPACY_MODEL.md), [`RELEVANCE_FLOOR.md`](docs/evaluation/RELEVANCE_FLOOR.md) |
 | Decision records | [`docs/decisions/`](docs/decisions/README.md) |
+| Running ARC for real | [`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) |
 | Security policy | [`SECURITY.md`](SECURITY.md) |
 | Changes | [`CHANGELOG.md`](CHANGELOG.md) |
 | Full index | [`docs/README.md`](docs/README.md) |
@@ -193,7 +207,7 @@ ARC began as a four-person project. Since December 2026 it has one maintainer, w
 its direction around the thirteen modules. The foundation works: tenants, roles, knowledge, cited answers, skills,
 approvals, webhooks and usage records. What ARC still lacks is what makes it a product:
 
-- a hosted version, with migrations, backups and rollback;
+- a public demo: there is no hosted server, ARC is [self-hosted](docs/SELF-HOSTING.md);
 - enterprise sign-in and isolation enforced by the database itself;
 - skills extracted from a company's own data, and measured results with real models.
 
