@@ -30,8 +30,10 @@ from arc.services.connector_providers.base import (
     ProviderRecord,
     ProviderResponseError,
     ProviderValidationError,
+    decode_cursor,
+    retry_after_seconds,
 )
-from arc.services.connector_providers.crm_http import json_object, retry_after, send
+from arc.services.connector_providers.crm_http import json_object, send
 
 HUBSPOT_API = "https://api.hubapi.com"
 HUBSPOT_VERSION = "2026-09"
@@ -391,7 +393,7 @@ def _expect_success(response: httpx.Response) -> None:
     if response.status_code == 403:
         raise ProviderAuthError("HubSpot refused: the token lacks a needed scope")
     if response.status_code == 423:
-        raise ProviderRateLimitError("HubSpot is locked for a moment", retry_after(response))
+        raise ProviderRateLimitError("HubSpot is locked for a moment", retry_after_seconds(response))
     if response.status_code not in (200, 201, 207):
         raise ProviderResponseError(f"HubSpot returned status {response.status_code}")
 
@@ -445,16 +447,9 @@ def _plain(markup: str) -> str:
 
 
 def _read_cursor(cursor: Optional[str]) -> Dict[str, Any]:
-    if cursor is None:
-        return {"t": 0}
-    try:
-        state = json.loads(cursor)
-        valid = isinstance(state, dict) and type(state["t"]) is int
-        if valid and "s" in state:
-            valid = type(state["s"]) is int and type(state["f"]) is int
-    except (ValueError, KeyError):
-        valid = False
-    if not valid:
+    state = decode_cursor(cursor) or {"t": 0}
+    numbers = ("t", "s", "f") if "s" in state else ("t",)
+    if not all(type(state.get(key)) is int for key in numbers):
         raise ProviderCursorExpired("HubSpot cursor is not readable")
     return state
 

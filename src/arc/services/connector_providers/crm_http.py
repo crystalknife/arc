@@ -15,6 +15,7 @@ from arc.services.connector_providers.base import (
     ProviderResponseError,
     ProviderTransportError,
     parse_provider_json,
+    retry_after_seconds,
 )
 from arc.services.connector_providers.targets import assert_approved_provider_url
 
@@ -58,7 +59,7 @@ async def send(
     if response.status_code == 401:
         raise ProviderAuthError(f"{name} authentication failed")
     if response.status_code == 429:
-        raise ProviderRateLimitError(f"{name} rate limit exceeded", retry_after(response))
+        raise ProviderRateLimitError(f"{name} rate limit exceeded", retry_after_seconds(response))
     if response.status_code >= 500:
         raise lost(f"{name} is unavailable")
     if 300 <= response.status_code < 400:
@@ -66,14 +67,6 @@ async def send(
     if len(response.content) > _MAX_RESPONSE_BYTES:
         raise lost(f"{name} sent too large a reply")
     return response
-
-
-def retry_after(response: httpx.Response) -> Optional[float]:
-    try:
-        seconds = float(response.headers.get("Retry-After", ""))
-    except ValueError:
-        return None
-    return seconds if 0 <= seconds <= 86_400 else None
 
 
 def json_object(response: httpx.Response) -> dict:
