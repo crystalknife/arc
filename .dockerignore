@@ -1,4 +1,4 @@
-# Allow only what the Dockerfile copies, so secrets and local state cannot leak in.
+# Allow only what the Dockerfiles copy, so secrets and local state cannot leak in.
 *
 !pyproject.toml
 !src
@@ -6,6 +6,15 @@
 !scripts
 !.env.example
 !.test_durations
+!frontend
+!deploy/Caddyfile
+frontend/node_modules
+frontend/dist
+frontend/e2e
+frontend/test-results
+frontend/playwright-report
+frontend/blob-report
+frontend/.env*
 **/__pycache__
 **/*.egg-info
 **/.env

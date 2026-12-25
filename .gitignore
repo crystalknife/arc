@@ -84,3 +84,8 @@ frontend/e2e/.auth/
 
 # App state
 data/state.json
+
+# Self-hosting: deploy/.env is covered above
+deploy/backups/
+deploy/release
+deploy/.lock/
