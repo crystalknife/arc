@@ -24,6 +24,8 @@ Usage: deploy/arc.sh <command>
   rollback [--yes]             return to the version and data from before the last update
   backup                       write a checked backup to deploy/backups
   restore FILE [--yes]         replace all data with a backup
+  company add NAME EMAIL       create a company and its administrator
+  company remove ID [--yes]    delete a company and its data, after a backup
   status                       address, version, latest backup and containers
 Secrets are asked for, or read from GOOGLE_CLIENT_SECRET, CLOUDFLARE_AI_TOKEN,
 OPENROUTER_API_KEY and OPENAI_API_KEY. They are never taken as options.
@@ -418,6 +420,31 @@ cmd_rollback() {
     say "Back on $app."
 }
 
+# Names and emails travel as arguments, never inside a shell or SQL string.
+company() { compose exec -T arc python -m arc.setup.company "$@" </dev/null; }
+
+cmd_company() {
+    case ${1:-} in
+    add)
+        [ $# -eq 3 ] || die 'Usage: deploy/arc.sh company add "Company name" admin@example.com'
+        require_setup
+        company add -- "$2" "$3"
+        ;;
+    remove)
+        [ $# -ge 2 ] || die "Usage: deploy/arc.sh company remove ID [--yes]"
+        require_setup
+        lock
+        company show -- "$2" # fails for an unknown id
+        confirm "$2" "${3:-}" "This deletes the company and everything listed above."
+        local dump
+        dump=$(backup remove) || die "The backup failed, so nothing was deleted."
+        company remove -- "$2"
+        say "The data from before is in $dump"
+        ;;
+    *) die "Usage: deploy/arc.sh company add|remove ..." ;;
+    esac
+}
+
 cmd_status() {
     require_setup
     local latest
@@ -437,6 +464,7 @@ update) cmd_update "$@" ;;
 rollback) cmd_rollback "$@" ;;
 backup) cmd_backup ;;
 restore) cmd_restore "$@" ;;
+company) cmd_company "$@" ;;
 status) cmd_status ;;
 help | --help | -h) usage ;;
 *) usage >&2 && exit 2 ;;

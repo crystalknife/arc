@@ -23,7 +23,12 @@ class TenantService:
             raise ValueError("Tenant name cannot be empty")
         return await self.tenant_repo.create(tenant)
 
-    async def create_tenant_with_owner(self, tenant: Tenant, user_id: str) -> Tenant:
+    async def create_tenant_with_owner(
+        self,
+        tenant: Tenant,
+        user_id: str,
+        application_role: ApplicationRole = ApplicationRole.EMPLOYEE,
+    ) -> Tenant:
         """Create a new tenant with an initial OWNER membership for the creator.
 
         The tenant and membership are created atomically: if either
@@ -44,6 +49,7 @@ class TenantService:
             user_id=user_id,
             tenant_id=tenant.id,
             role=UserRole.OWNER,
+            application_role=application_role,
             created_at=datetime.now(timezone.utc),
             updated_at=datetime.now(timezone.utc),
         )
