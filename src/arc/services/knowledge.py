@@ -355,6 +355,18 @@ class KnowledgeService:
         await self._flag_skills(context, document, None)
         await self.knowledge_repo.delete_by_id(document_id, context.tenant_id)
 
+    async def delete_by_external_id(
+        self, context: TenantContext, source: KnowledgeSource, external_id: str
+    ) -> None:
+        """Delete the document of a source record. One that is gone already is fine."""
+        try:
+            document = await self.knowledge_repo.get_by_external_id(
+                external_id, source, context.tenant_id
+            )
+            await self.delete_document(context, document.id)
+        except NotFoundError:
+            pass
+
     async def list_versions(
         self, context: TenantContext, document_id: str, limit: int, offset: int
     ) -> tuple:

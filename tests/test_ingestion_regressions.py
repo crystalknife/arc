@@ -187,15 +187,15 @@ async def test_linear_fetch_filters_issues_by_team_key():
 
     def handler(request):
         seen.update(json.loads(request.content))
-        node = {"identifier": "ENG-1", "title": "t"}
+        node = {"id": "uuid-1", "identifier": "ENG-1", "title": "t"}
         return httpx.Response(200, json={"data": {"issues": {"nodes": [node]}}})
 
     result = await LinearProviderAdapter(_mock_client(handler)).fetch(
         ProviderCredential(ConnectorProvider.LINEAR, "t"), "ENG"
     )
-    assert "filter: { team: { key: { eqIgnoreCase: $teamKey } } }" in seen["query"]
+    assert "filter: { team: { key: { eqIgnoreCase: $teamKey } }, updatedAt" in seen["query"]
     assert "team(key" not in seen["query"]
-    assert [record.source_id for record in result.records] == ["linear-ENG-1"]
+    assert [record.source_id for record in result.records] == ["linear-uuid-1"]
 
 
 async def test_sync_failures_are_audited_and_keep_the_good_records(db, tenant):
@@ -211,9 +211,18 @@ async def test_sync_failures_are_audited_and_keep_the_good_records(db, tenant):
     service, connector = await _sync_setup(
         db, tenant.id, _issues(1, 2, 3), knowledge=_knowledge(db, Flaky())
     )
+    # One bad record does not fail the sync; it is counted and tried again later.
+    await service.sync(context, connector.id)
+    assert len(await PostgreSQLKnowledgeRepository(db).list_for_tenant(tenant.id)) == 2
+    status = await syncs.status_by_connector(tenant.id, [connector.id])
+    assert status[connector.id]["failed_records"] == 1
+
+    # When nothing can be stored the fault is on this side, and the sync says so.
+    service, connector = await _sync_setup(
+        db, tenant.id, _issues(2), knowledge=_knowledge(db, Flaky())
+    )
     with pytest.raises(ConnectorSyncError):
         await service.sync(context, connector.id)
-    assert len(await PostgreSQLKnowledgeRepository(db).list_for_tenant(tenant.id)) == 2
 
     service, connector = await _sync_setup(
         db, tenant.id, lambda request: httpx.Response(200, text="<html>maintenance</html>")
@@ -222,8 +231,9 @@ async def test_sync_failures_are_audited_and_keep_the_good_records(db, tenant):
         await service.sync(context, connector.id)
 
     records = await syncs.list_for_tenant(tenant.id)
-    assert {r.error_kind for r in records} == {"embedding_failed", "invalid_provider_response"}
-    assert all(r.status is ConnectorSyncStatus.FAILED for r in records)
+    failures = {r.error_kind for r in records if r.status is ConnectorSyncStatus.FAILED}
+    assert failures == {"embedding_failed", "invalid_provider_response"}
+    assert len(records) == 3
 
 
 async def test_update_saves_content_and_metadata_without_losing_concurrent_edits(db, tenant):

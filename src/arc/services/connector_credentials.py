@@ -16,10 +16,13 @@ credential an external action uses. The two are distinct rows, and a
 caller asking for one never receives the other.
 """
 
+import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Awaitable, Callable, Optional, TypeVar
+
+import httpx
 
 from arc.db.connection import DuplicateKeyError
 from arc.domain.models import (
@@ -31,12 +34,39 @@ from arc.domain.models import (
 )
 from arc.repositories import ConnectorCredentialRepository
 from arc.security.encryption import EncryptionError, EncryptionService
+from arc.services.connector_oauth import OAuthTokens, parse_tokens, refresh_tokens
+from arc.services.connector_providers.base import (
+    ProviderAuthError,
+    ProviderCredential,
+    ProviderReconnectError,
+)
 
 logger = logging.getLogger("arc.connector_credentials")
 
 
+_T = TypeVar("_T")
+
+
 class ConnectorCredentialError(Exception):
     """Controlled failure of a credential operation."""
+
+
+async def call_provider(
+    get_credential: Callable[[Optional[str]], Awaitable[ProviderCredential]],
+    call: Callable[[ProviderCredential], Awaitable[_T]],
+) -> _T:
+    """Call a provider, and once more with refreshed access when it rejects the token.
+
+    ``get_credential`` gets the token that was just rejected, or None the first time.
+    """
+    credential = await get_credential(None)
+    try:
+        return await call(credential)
+    except ProviderAuthError:
+        renewed = await get_credential(credential.token)
+        if renewed.token == credential.token:
+            raise
+        return await call(renewed)
 
 
 class ConnectorCredentialService:
@@ -45,15 +75,18 @@ class ConnectorCredentialService:
     Args:
         credential_repo: PostgreSQL-backed credential storage.
         encryption_service: AES-256-GCM encryption/decryption.
+        client: HTTP client for refreshing access; tests pass their own.
     """
 
     def __init__(
         self,
         credential_repo: ConnectorCredentialRepository,
         encryption_service: EncryptionService,
+        client: Optional[httpx.AsyncClient] = None,
     ):
         self._repo = credential_repo
         self._encryption = encryption_service
+        self._client = client
 
     async def create_credential(
         self,
@@ -165,6 +198,23 @@ class ConnectorCredentialService:
         )
         return self._safe_metadata(credential)
 
+    async def store_credential(
+        self,
+        context: TenantContext,
+        provider: ConnectorProvider,
+        plaintext: str,
+        scope: CredentialScope,
+    ) -> None:
+        """Store what a sign-in gave, in place of whatever was there."""
+        try:
+            await self.create_credential(context, provider, plaintext, scope)
+        except ConnectorCredentialError:
+            await self.rotate_credential(context, provider, plaintext, scope)
+
+    async def states(self, context: TenantContext) -> dict:
+        """(provider, scope) of each stored credential -> whether a person must connect again."""
+        return await self._repo.states(context.tenant_id)
+
     async def delete_credential(
         self,
         context: TenantContext,
@@ -251,6 +301,59 @@ class ConnectorCredentialService:
                 provider.value,
             )
             return None
+
+    async def provider_credential(
+        self,
+        tenant_id: str,
+        provider: ConnectorProvider,
+        scope: CredentialScope = CredentialScope.READ,
+        rejected: Optional[str] = None,
+    ) -> Optional[ProviderCredential]:
+        """What an adapter needs, refreshed when it is about to end or was just ``rejected``."""
+        stored = await self.resolve_credential(tenant_id, provider, scope)
+        if stored is None:
+            return None
+        tokens = parse_tokens(stored)
+        if tokens is None:
+            return ProviderCredential(provider=provider, token=stored)
+        if tokens.expires_soon() or tokens.access_token == rejected:
+            # Shielded: a stopping server must not lose a refresh token the provider just replaced.
+            tokens = await asyncio.shield(self._refresh(tenant_id, provider, scope, rejected))
+        return ProviderCredential(
+            provider=provider, token=tokens.access_token, instance_url=tokens.instance_url
+        )
+
+    async def _refresh(
+        self,
+        tenant_id: str,
+        provider: ConnectorProvider,
+        scope: CredentialScope,
+        rejected: Optional[str],
+    ) -> OAuthTokens:
+        """Refresh under a row lock: some providers accept each refresh token only once."""
+        async with self._repo.locked(tenant_id, provider.value, scope.value) as row:
+            if row is None or row.needs_reconnect:
+                raise ProviderReconnectError("Connect this provider again")
+            tokens = parse_tokens(self._encryption.decrypt(row.encrypted_credential))
+            if tokens is None:
+                raise ProviderReconnectError("The credential was replaced meanwhile")
+            if not tokens.expires_soon() and tokens.access_token != rejected:
+                return tokens  # another worker was faster
+            try:
+                renewed = await refresh_tokens(provider, tokens, self._client)
+            except ProviderReconnectError as exc:
+                refused = exc
+            else:
+                await row.replace(*self._encryption.encrypt(renewed.to_json()))
+                return renewed
+            await row.refuse()
+        logger.warning(
+            "connector_access_ended tenant=%s provider=%s scope=%s",
+            tenant_id,
+            provider.value,
+            scope.value,
+        )
+        raise refused
 
     async def list_audit(
         self,

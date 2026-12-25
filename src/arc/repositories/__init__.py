@@ -1,7 +1,7 @@
 """Repository interfaces for Arc domain."""
 
 from datetime import datetime
-from typing import List, Optional, Protocol
+from typing import Dict, List, Optional, Protocol
 
 from arc.domain.models import (
     ApiRequestRecord,
@@ -169,6 +169,26 @@ class ConnectorRepository(Protocol):
         """Delete a connector configuration, scoped to a tenant."""
         ...
 
+    async def start_over(self, connector_id: str, tenant_id: str) -> None:
+        """Forget the cursor and note that everything is read again."""
+        ...
+
+    async def save_cursor(
+        self, connector_id: str, tenant_id: str, before: Optional[str], after: Optional[str]
+    ) -> bool:
+        """Move the cursor on. False when somebody else changed it meanwhile."""
+        ...
+
+    async def sync_finished(self, connector_id: str, tenant_id: str) -> None:
+        """Note that everything was read, and plan the next sync."""
+        ...
+
+    async def sync_gave_up(
+        self, connector_id: str, tenant_id: str, stopped_reason: Optional[str]
+    ) -> None:
+        """Plan a later sync after a failure, or stop the schedule."""
+        ...
+
 
 class ConnectorSyncRepository(Protocol):
     """Repository for ConnectorSyncRecord audit entities.
@@ -186,6 +206,28 @@ class ConnectorSyncRepository(Protocol):
         self, tenant_id: str, limit: int = DEFAULT_LIST_LIMIT
     ) -> List[ConnectorSyncRecord]:
         """List all connector synchronization records for a tenant."""
+        ...
+
+    async def note_records(
+        self, tenant_id: str, connector_id: str, failed_by_source_id: Dict[str, bool]
+    ) -> None:
+        """Remember which source records were stored and which failed."""
+        ...
+
+    async def retry_due(self, tenant_id: str, connector_id: str) -> bool:
+        """Whether a record that could not be stored should be tried again now."""
+        ...
+
+    async def unseen(self, tenant_id: str, connector_id: str) -> List[str]:
+        """Source ids that the read from the beginning did not meet."""
+        ...
+
+    async def held_elsewhere(self, tenant_id: str, connector_id: str, source_id: str) -> bool:
+        """Whether another connector of the same provider brought in the same record."""
+        ...
+
+    async def forget_record(self, tenant_id: str, connector_id: str, source_id: str) -> None:
+        """Forget one record of a connector."""
         ...
 
 

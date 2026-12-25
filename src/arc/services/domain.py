@@ -290,6 +290,10 @@ class MembershipService:
         await self.membership_repo.delete(membership.id)
 
 
+#: Stands where a user id is recorded when ARC's own schedule did the work.
+SCHEDULE_ACTOR = "arc-schedule"
+
+
 class TenantContextService:
     """Service for managing tenant context."""
 
@@ -359,6 +363,21 @@ class TenantContextService:
                 if user.is_platform_admin
                 else membership.application_role
             ),
+        )
+
+    async def company_context(self, tenant_id: str) -> TenantContext:
+        """The company itself, for scheduled work that must outlive whoever set it up.
+
+        It holds no permission. Only the server may ask for it, never on behalf of a request.
+        """
+        tenant = await self.tenant_repo.get_by_id(tenant_id)
+        if tenant.status != TENANT_STATUS_ACTIVE:
+            raise TenantSuspendedError(f"Tenant {tenant_id} is not active and cannot be accessed")
+        return TenantContext(
+            tenant_id=tenant.id,
+            tenant_name=tenant.name,
+            user_id=SCHEDULE_ACTOR,
+            role=UserRole.MEMBER,
         )
 
     async def validate_context(self, context: TenantContext) -> bool:
