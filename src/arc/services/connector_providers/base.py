@@ -47,6 +47,10 @@ class ProviderResponseError(ProviderError):
     """Raised when the provider returns an unexpected or malformed response."""
 
 
+class ProviderOutcomeUnknown(ProviderError):
+    """A request to create something was sent and no usable answer came: it may exist."""
+
+
 def parse_provider_json(response: Any) -> Any:
     """Decode a provider reply, failing closed as a controlled error when it is not JSON."""
     try:
