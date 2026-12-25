@@ -15,7 +15,9 @@ from arc.services.connector_providers.fake import (
     FakeLinearProvider,
     FakeSlackProvider,
 )
+from arc.services.connector_providers.fake_google import FakeGoogleDriveProvider
 from arc.services.connector_providers.github import GitHubProviderAdapter
+from arc.services.connector_providers.google_drive import GoogleDriveProviderAdapter
 from arc.services.connector_providers.linear import LinearProviderAdapter
 from arc.services.connector_providers.settings import ConnectorSettings
 from arc.services.connector_providers.slack import SlackProviderAdapter
@@ -50,11 +52,13 @@ def build_provider_registry(settings: ConnectorSettings) -> ProviderRegistry:
             ConnectorProvider.GITHUB: GitHubProviderAdapter(),
             ConnectorProvider.SLACK: SlackProviderAdapter(),
             ConnectorProvider.LINEAR: LinearProviderAdapter(),
+            ConnectorProvider.GOOGLE_DRIVE: GoogleDriveProviderAdapter(),
         }
     else:
         adapters = {
             ConnectorProvider.GITHUB: FakeGitHubProvider(),
             ConnectorProvider.SLACK: FakeSlackProvider(),
             ConnectorProvider.LINEAR: FakeLinearProvider(),
+            ConnectorProvider.GOOGLE_DRIVE: FakeGoogleDriveProvider(),
         }
     return ProviderRegistry(adapters)

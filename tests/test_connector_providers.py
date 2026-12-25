@@ -65,6 +65,7 @@ ALL_PROVIDERS = {
     ConnectorProvider.GITHUB,
     ConnectorProvider.SLACK,
     ConnectorProvider.LINEAR,
+    ConnectorProvider.GOOGLE_DRIVE,
 }
 
 

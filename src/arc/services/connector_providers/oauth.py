@@ -21,4 +21,19 @@ class OAuthProvider:
     authorize_params: Mapping[str, str] = field(default_factory=dict)
 
 
-OAUTH_PROVIDERS: Dict[ConnectorProvider, OAuthProvider] = {}
+def _google(scope: str) -> OAuthProvider:
+    """Both Google connectors use one app, apart from the one for sign-in (see .env.example)."""
+    return OAuthProvider(
+        authorize_url="https://accounts.google.com/o/oauth2/v2/auth",
+        token_url="https://oauth2.googleapis.com/token",
+        read_scopes=(f"https://www.googleapis.com/auth/{scope}",),
+        client_id_setting="GOOGLE_CONNECTOR_CLIENT_ID",
+        client_secret_setting="GOOGLE_CONNECTOR_CLIENT_SECRET",
+        # Without "consent" Google sends a refresh token only the first time a person agrees.
+        authorize_params={"access_type": "offline", "prompt": "consent"},
+    )
+
+
+OAUTH_PROVIDERS: Dict[ConnectorProvider, OAuthProvider] = {
+    ConnectorProvider.GOOGLE_DRIVE: _google("drive.readonly"),
+}
