@@ -416,7 +416,10 @@ async def test_a_sync_runs_as_a_job_and_a_failed_one_can_be_retried(
         json={"provider": "github", "name": "n", "target": "example/acme"},
     ).json()["id"]
     sync = f"{connectors}/{connector_id}/sync"
-    state = lambda: client.get(connectors, headers=headers).json()["items"][0]["sync"]  # noqa: E731
+
+    def state():
+        sync = client.get(connectors, headers=headers).json()["items"][0]["sync"]
+        return {key: sync[key] for key in ("running", "last_success_at", "last_error")}
 
     job_id = client.post(sync, headers=headers).json()["job_id"]
     assert client.post(sync, headers=headers).json()["job_id"] == job_id
@@ -425,7 +428,7 @@ async def test_a_sync_runs_as_a_job_and_a_failed_one_can_be_retried(
     assert state() == {
         "running": False,
         "last_success_at": None,
-        "last_error": "No credential is configured for this connector.",
+        "last_error": "This provider is not connected yet.",
     }
 
     os.environ["CONNECTOR_CREDENTIALS"] = json.dumps({tenant.id: {"github": "dev-token"}})
@@ -457,6 +460,7 @@ def test_the_app_schedules_the_sweeps_once_and_they_run(clean_jobs, client):
     done = {"status": "queued", "error_kind": None, "later": True}
     assert rows == [
         {"kind": "approvals.expire", **done},
+        {"kind": "connectors.schedule", **done},
         {"kind": "jobs.prune", **done},
         {"kind": "knowledge.reindex", **done},
         {"kind": "webhooks.retry", **done},

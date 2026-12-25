@@ -12,6 +12,7 @@ scoped credential, which at Slack means a token carrying ``chat:write``
 rather than the history scopes ``fetch`` needs.
 """
 
+import json
 import re
 from typing import Any, Dict, Optional
 
@@ -23,13 +24,16 @@ from arc.services.connector_providers.base import (
     ProviderActionResult,
     ProviderAuthError,
     ProviderCredential,
+    ProviderCursorExpired,
     ProviderFetchResult,
     ProviderRateLimitError,
     ProviderRecord,
     ProviderResponseError,
     ProviderTransportError,
     ProviderValidationError,
+    decode_cursor,
     parse_provider_json,
+    retry_after_seconds,
 )
 from arc.services.connector_providers.targets import assert_approved_provider_url
 
@@ -49,7 +53,17 @@ _MAX_CHANNEL_PAGES = 20
 
 _DEFAULT_TIMEOUT = httpx.Timeout(10.0)
 
-_AUTH_ERRORS = {"invalid_auth", "account_inactive", "token_revoked", "not_authed"}
+_AUTH_ERRORS = {
+    "invalid_auth",
+    "account_inactive",
+    "token_revoked",
+    "token_expired",
+    "not_authed",
+}
+_TARGET_ERRORS = {"channel_not_found", "not_in_channel"}
+
+# Messages are mostly corrected within a day, and Slack does not report later changes.
+_OVERLAP_SECONDS = 86_400
 
 
 def validate_slack_target(target: str) -> str:
@@ -74,25 +88,52 @@ class SlackProviderAdapter:
         self,
         credential: ProviderCredential,
         target: str,
-        limit: int = 25,
+        cursor: Optional[str] = None,
+        limit: int = 100,
     ) -> ProviderFetchResult:
+        """Read messages from the newest back to where the last read started.
+
+        shortcut: the history does not say what was deleted, or edited after a day, so ARC keeps
+        the old text until everything is read again. Use Slack's Events API if that matters.
+        """
         validate_slack_target(target)
-        channel_id = await self._resolve_channel_id(credential, target)
+        position = decode_cursor(cursor, "channel")
+        channel_id = position.get("channel") or await self._resolve_channel_id(credential, target)
         headers = {"Authorization": f"Bearer {credential.token}"}
         params: Dict[str, Any] = {"channel": channel_id, "limit": max(1, min(int(limit), 100))}
+        if position.get("oldest"):
+            params["oldest"] = position["oldest"]
+        if position.get("next"):
+            params["cursor"] = position["next"]
         response = await self._request(
             "GET", SLACK_CONVERSATIONS_HISTORY_URL, headers=headers, params=params
         )
         payload = parse_provider_json(response)
         _assert_slack_ok(payload)
         messages = payload.get("messages", [])
+        if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):
+            raise ProviderResponseError("Slack messages must be a list of objects")
         records = [
             _parse_slack_message(message, target)
             for message in messages
             # Image and file posts carry no text: there is nothing to ingest.
-            if isinstance(message, dict) and message.get("text")
+            if message.get("text")
         ]
-        return ProviderFetchResult(provider=self.provider, records=records)
+        # The newest message is on the first page; what arrives meanwhile is read next time.
+        newest = position.get("newest") or (messages[0].get("ts") if messages else None)
+        metadata = payload.get("response_metadata")
+        next_page = metadata.get("next_cursor") if isinstance(metadata, dict) else None
+        after = {"channel": channel_id, "oldest": position.get("oldest")}
+        if next_page:
+            after |= {"next": next_page, "newest": newest}
+        elif newest:
+            after["oldest"] = _before(newest)
+        return ProviderFetchResult(
+            provider=self.provider,
+            records=records,
+            cursor=json.dumps(after),
+            has_more=bool(next_page),
+        )
 
     async def act(
         self,
@@ -177,7 +218,7 @@ class SlackProviderAdapter:
                 await client.aclose()
 
         if response.status_code == 429:
-            raise ProviderRateLimitError("Slack rate limit exceeded")
+            raise ProviderRateLimitError("Slack rate limit exceeded", retry_after_seconds(response))
         if response.status_code in (401, 403):
             raise ProviderAuthError("Slack authentication failed")
         if response.status_code >= 500:
@@ -185,6 +226,13 @@ class SlackProviderAdapter:
         if response.status_code != 200:
             raise ProviderTransportError(f"Slack returned status {response.status_code}")
         return response
+
+
+def _before(ts: str) -> str:
+    try:
+        return f"{max(0.0, float(ts) - _OVERLAP_SECONDS):.6f}"
+    except ValueError as exc:
+        raise ProviderResponseError("Slack message has an invalid timestamp") from exc
 
 
 def _assert_slack_ok(payload: Any) -> None:
@@ -198,6 +246,10 @@ def _assert_slack_ok(payload: Any) -> None:
         raise ProviderAuthError("Slack authentication failed")
     if error == "ratelimited":
         raise ProviderRateLimitError("Slack rate limit exceeded")
+    if error == "invalid_cursor":
+        raise ProviderCursorExpired("Slack no longer knows this page")
+    if error in _TARGET_ERRORS:
+        raise ProviderValidationError("Slack does not show this channel to ARC")
     raise ProviderResponseError(f"Slack returned an error response: {error}")
 
 

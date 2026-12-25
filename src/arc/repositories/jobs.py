@@ -226,6 +226,17 @@ class PostgreSQLJobRepository:
                 now,
             )
 
+    async def hurry(self, tenant_id: str, unique_key: str, now: datetime) -> None:
+        """Run a waiting job now, because a person asked."""
+        async with self.db.transaction() as conn:
+            await conn.execute(
+                "UPDATE jobs SET run_at = LEAST(run_at, $3) "
+                "WHERE tenant_id = $1 AND unique_key = $2 AND status = 'queued'",
+                tenant_id,
+                unique_key,
+                now,
+            )
+
     async def waiting_uploads(self, tenant_id: str) -> int:
         async with self.db._connection_pool.acquire() as conn:
             return await conn.fetchval(

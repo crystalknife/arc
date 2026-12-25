@@ -39,12 +39,14 @@ from dataclasses import dataclass
 from typing import Optional
 
 from arc.domain.models import ConnectorProvider, CredentialScope, TenantContext
+from arc.services.connector_credentials import call_provider
 from arc.services.connector_providers.base import (
     ProviderAction,
     ProviderAuthError,
     ProviderCredential,
     ProviderError,
     ProviderRateLimitError,
+    ProviderReconnectError,
     ProviderResponseError,
     ProviderTransportError,
     ProviderValidationError,
@@ -58,6 +60,7 @@ EXTERNAL_ACTION_CAPABILITY = "external_action"
 _ERROR_KINDS = {
     ProviderValidationError: "invalid_action",
     ProviderAuthError: "provider_auth_failed",
+    ProviderReconnectError: "provider_auth_failed",
     ProviderRateLimitError: "provider_rate_limited",
     ProviderTransportError: "provider_unavailable",
     ProviderResponseError: "provider_response_invalid",
@@ -143,23 +146,27 @@ class ExternalActionService:
                 "destination_not_configured",
             )
 
-        token = await self._credential_service.resolve_credential(
-            context.tenant_id, provider, CredentialScope.ACT
-        )
-        if token is None:
-            raise ExternalActionError(
-                "No action credential is configured for this provider",
-                "missing_act_credential",
+        async def act_credential(rejected: Optional[str]) -> ProviderCredential:
+            credential = await self._credential_service.provider_credential(
+                context.tenant_id, provider, CredentialScope.ACT, rejected
             )
+            if credential is None:
+                raise ExternalActionError(
+                    "No action credential is configured for this provider",
+                    "missing_act_credential",
+                )
+            return credential
 
-        credential = ProviderCredential(provider=provider, token=token)
         try:
             action = ProviderAction(target=target, body=body)
         except ValueError as exc:
             raise ExternalActionError("The action is not valid", "invalid_action") from exc
 
         try:
-            result = await adapter.act(credential, action)
+            # A rejected token means nothing happened yet, so one more attempt cannot act twice.
+            result = await call_provider(
+                act_credential, lambda credential: adapter.act(credential, action)
+            )
         except ProviderError as exc:
             error_kind = _ERROR_KINDS.get(type(exc), "provider_error")
             logger.warning(
