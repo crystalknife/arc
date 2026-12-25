@@ -638,6 +638,7 @@ class TestProviderTargetAllowlist:
             (ConnectorProvider.GITHUB, "https://api.github.com/repos/a/b/issues"),
             (ConnectorProvider.SLACK, "https://slack.com/api/conversations.list"),
             (ConnectorProvider.LINEAR, "https://api.linear.app/graphql"),
+            (ConnectorProvider.SALESFORCE, "https://acme--uat.sandbox.my.salesforce.com/services"),
         ],
     )
     def test_approved_provider_urls_are_allowed(self, provider, url):
@@ -647,6 +648,11 @@ class TestProviderTargetAllowlist:
         "provider,url",
         [
             (ConnectorProvider.GITHUB, "http://api.github.com/repos/a/b/issues"),
+            (ConnectorProvider.SALESFORCE, "https://my.salesforce.com/services"),
+            (ConnectorProvider.SALESFORCE, "https://acme.my.salesforce.com.evil.com/services"),
+            (ConnectorProvider.SALESFORCE, "https://evil.com?.my.salesforce.com/services"),
+            (ConnectorProvider.SALESFORCE, "https://acme.my.salesforce.com:8443/services"),
+            (ConnectorProvider.GITHUB, "https://acme.my.salesforce.com/services"),
             (ConnectorProvider.GITHUB, "https://api.github.com@evil.com/repos/a/b"),
             (ConnectorProvider.GITHUB, "https://localhost/repos/a/b"),
             (ConnectorProvider.GITHUB, "https://127.0.0.1/repos/a/b"),

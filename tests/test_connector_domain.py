@@ -3,27 +3,11 @@
 import pytest
 
 from arc.domain.models import ConnectorConfig, ConnectorProvider, ConnectorStatus
+from arc.services.connector_providers.targets import APPROVED_PROVIDER_HOSTS
 
 
-class TestConnectorProvider:
-    """Test ConnectorProvider enum."""
-
-    def test_provider_values(self):
-        """Test provider enum values."""
-        assert ConnectorProvider.SLACK == "slack"
-        assert ConnectorProvider.GITHUB == "github"
-        assert ConnectorProvider.GOOGLE_DRIVE == "google_drive"
-        assert ConnectorProvider.LINEAR == "linear"
-
-    def test_provider_member_check(self):
-        """Test that all expected providers are valid."""
-        expected = {"slack", "github", "google_drive", "linear"}
-        for provider in ConnectorProvider:
-            assert provider.value in expected
-
-    def test_provider_count(self):
-        """Test that exactly four providers are defined."""
-        assert len(ConnectorProvider) == 4
+def test_every_provider_has_an_approved_address():
+    assert set(ConnectorProvider) == APPROVED_PROVIDER_HOSTS.keys()
 
 
 class TestConnectorStatus:

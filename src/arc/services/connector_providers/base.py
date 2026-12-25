@@ -1,7 +1,7 @@
 """Provider integration primitives for the Connector slice.
 
 The provider boundary follows the AI Tools pattern: a static, code-defined
-catalog of adapters (ADR-002 providers GitHub, Slack, Linear). Tenants
+catalog of adapters. Tenants
 cannot register providers, supply endpoints, or upload code. Every
 external request goes through an adapter that validates the response into
 typed records; malformed or unexpected responses fail closed with
@@ -9,7 +9,7 @@ controlled errors. Credentials are never serialized or logged.
 """
 
 from dataclasses import dataclass, field
-from typing import Any, List, Optional, Protocol
+from typing import Any, List, Optional, Protocol, Tuple
 
 from arc.domain.models import ConnectorProvider
 
@@ -28,6 +28,15 @@ class ProviderAuthError(ProviderError):
 
 class ProviderRateLimitError(ProviderError):
     """Raised when the provider rate limit is exceeded."""
+
+    def __init__(self, message: str, retry_after: Optional[float] = None):
+        super().__init__(message)
+        #: Seconds to wait, when the provider says so.
+        self.retry_after = retry_after
+
+
+class ProviderCursorExpired(ProviderError):
+    """Raised when the provider no longer knows a cursor: read from the beginning."""
 
 
 class ProviderTransportError(ProviderError):
@@ -52,6 +61,8 @@ class ProviderCredential:
 
     provider: ConnectorProvider
     token: str
+    #: The account's own API address, where a provider has one (Salesforce).
+    instance_url: Optional[str] = None
 
     def __post_init__(self):
         if not isinstance(self.provider, ConnectorProvider):
@@ -70,6 +81,7 @@ class ProviderCredential:
 _PROVIDER_RECORD_AUTHOR_MAX_CHARS = 255
 _PROVIDER_RECORD_TIMESTAMP_MAX_CHARS = 64
 _PROVIDER_RECORD_REFERENCE_MAX_CHARS = 255
+MAX_CURSOR_CHARS = 2000
 
 
 @dataclass(frozen=True)
@@ -180,10 +192,16 @@ def build_connector_provenance(provider: ConnectorProvider, source_id: str) -> s
 
 @dataclass(frozen=True)
 class ProviderFetchResult:
-    """Outcome of one provider fetch."""
+    """One page of records, and how to go on from there."""
 
     provider: ConnectorProvider
     records: List[ProviderRecord] = field(default_factory=list)
+    #: Passed to the next ``fetch``. Never a secret. None: every sync reads from the beginning.
+    cursor: Optional[str] = None
+    #: Another page can be read right away with ``cursor``.
+    has_more: bool = False
+    #: ``source_id`` of records that no longer exist at the source.
+    deleted: Tuple[str, ...] = ()
 
     def __post_init__(self):
         if not isinstance(self.provider, ConnectorProvider):
@@ -191,6 +209,10 @@ class ProviderFetchResult:
         for record in self.records:
             if not isinstance(record, ProviderRecord):
                 raise ValueError("Provider fetch records must be ProviderRecord instances")
+        if self.has_more and not self.cursor:
+            raise ValueError("A provider with another page must say where it starts")
+        if self.cursor is not None and not 0 < len(self.cursor) <= MAX_CURSOR_CHARS:
+            raise ValueError(f"A provider cursor has 1 to {MAX_CURSOR_CHARS} characters")
 
 
 @dataclass(frozen=True)
@@ -206,6 +228,7 @@ class ProviderAction:
 
     target: str
     body: str
+    title: Optional[str] = None
 
     def __post_init__(self):
         if not self.target:
@@ -236,7 +259,7 @@ class ProviderActionResult:
 
 
 class ProviderAdapter(Protocol):
-    """Contract for provider adapters (GitHub, Slack, Linear)."""
+    """Contract for provider adapters."""
 
     provider: ConnectorProvider
 
@@ -244,9 +267,13 @@ class ProviderAdapter(Protocol):
         self,
         credential: ProviderCredential,
         target: str,
-        limit: int = 25,
+        cursor: Optional[str] = None,
+        limit: int = 100,
     ) -> ProviderFetchResult:
-        """Fetch and validate provider records for ``target``.
+        """Fetch one page of ``target`` that is new or changed since ``cursor``.
+
+        Without a cursor it reads from the beginning. Reading a record twice is harmless,
+        missing one is not: a cursor overlaps what was read instead of leaving a gap.
 
         ``target`` is the tenant-configured connector name (for example
         ``owner/repo`` for GitHub, a channel name for Slack, or a team key

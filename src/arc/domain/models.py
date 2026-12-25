@@ -25,6 +25,9 @@ class ConnectorProvider(str, Enum):
     GITHUB = "github"
     GOOGLE_DRIVE = "google_drive"
     LINEAR = "linear"
+    HUBSPOT = "hubspot"
+    SALESFORCE = "salesforce"
+    GMAIL = "gmail"
 
 
 class CredentialScope(str, Enum):
