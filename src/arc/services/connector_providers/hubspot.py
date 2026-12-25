@@ -90,7 +90,10 @@ _TARGETS: Dict[str, tuple] = {
     ),
     "notes": ("Note", None, {"hs_note_body": "Text", "hs_timestamp": "Date"}),
 }
-_STAGE_FIELDS = {"tickets": ("hs_pipeline", "hs_pipeline_stage"), "deals": ("pipeline", "dealstage")}
+_STAGE_FIELDS = {
+    "tickets": ("hs_pipeline", "hs_pipeline_stage"),
+    "deals": ("pipeline", "dealstage"),
+}
 
 
 def validate_hubspot_target(target: str) -> str:
@@ -215,7 +218,8 @@ class HubSpotProviderAdapter:
         if not action.title:
             raise ProviderValidationError("A ticket needs a title")
         pipelines = _rows(
-            await self._call(credential, "GET", f"/crm/pipelines/{HUBSPOT_VERSION}/tickets")
+            await self._call(credential, "GET", f"/crm/pipelines/{HUBSPOT_VERSION}/tickets"),
+            require_properties=False,
         )
         try:
             pipeline = min(pipelines, key=lambda p: p.get("displayOrder", 0))
@@ -244,7 +248,9 @@ class HubSpotProviderAdapter:
             created = json_object(response)
             ticket_id = _record_id(created.get("id"))
         except ProviderResponseError as exc:
-            raise ProviderOutcomeUnknown("HubSpot's answer to the new ticket was unreadable") from exc
+            raise ProviderOutcomeUnknown(
+                "HubSpot's answer to the new ticket was unreadable"
+            ) from exc
         url = _ui_url(created.get("url")) or await self._link(credential, "0-5", ticket_id)
         return ProviderActionResult(provider=self.provider, reference=ticket_id, url=url)
 
@@ -362,7 +368,9 @@ class HubSpotProviderAdapter:
     async def _ui_base(self, credential: ProviderCredential) -> Optional[str]:
         """Where a person opens this account. A link is a convenience, never a failure."""
         try:
-            details = await self._call(credential, "GET", f"/account-info/{HUBSPOT_VERSION}/details")
+            details = await self._call(
+                credential, "GET", f"/account-info/{HUBSPOT_VERSION}/details"
+            )
         except ProviderError:
             return None
         portal, domain = details.get("portalId"), details.get("uiDomain")
@@ -393,7 +401,9 @@ def _expect_success(response: httpx.Response) -> None:
     if response.status_code == 403:
         raise ProviderAuthError("HubSpot refused: the token lacks a needed scope")
     if response.status_code == 423:
-        raise ProviderRateLimitError("HubSpot is locked for a moment", retry_after_seconds(response))
+        raise ProviderRateLimitError(
+            "HubSpot is locked for a moment", retry_after_seconds(response)
+        )
     if response.status_code not in (200, 201, 207):
         raise ProviderResponseError(f"HubSpot returned status {response.status_code}")
 
@@ -411,7 +421,7 @@ def _rows(payload: Dict[str, Any], require_properties: bool = True) -> List[Dict
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str):
             raise ProviderResponseError("HubSpot sent an invalid record")
-        if require_properties and "stages" not in row:
+        if require_properties:
             _record_id(row["id"])
             if not isinstance(row.get("properties"), dict):
                 raise ProviderResponseError("HubSpot sent a record without properties")

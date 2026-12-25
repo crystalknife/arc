@@ -45,6 +45,7 @@ from arc.services.connector_providers.base import (
     ProviderAuthError,
     ProviderCredential,
     ProviderError,
+    ProviderOutcomeUnknown,
     ProviderRateLimitError,
     ProviderReconnectError,
     ProviderResponseError,
@@ -74,9 +75,11 @@ class ExternalActionError(Exception):
     message, which could carry content Arc did not author.
     """
 
-    def __init__(self, message: str, error_kind: str):
+    def __init__(self, message: str, error_kind: str, user_message: Optional[str] = None):
         super().__init__(message)
         self.error_kind = error_kind
+        #: Arc's own words for the person who asked, when they need to know more than "failed".
+        self.user_message = user_message
 
 
 @dataclass(frozen=True)
@@ -110,6 +113,7 @@ class ExternalActionService:
         provider: ConnectorProvider,
         target: str,
         body: str,
+        title: Optional[str] = None,
     ) -> ExternalActionOutcome:
         """Perform one external action for the trusted tenant.
 
@@ -158,7 +162,7 @@ class ExternalActionService:
             return credential
 
         try:
-            action = ProviderAction(target=target, body=body)
+            action = ProviderAction(target=target, body=body, title=title)
         except ValueError as exc:
             raise ExternalActionError("The action is not valid", "invalid_action") from exc
 
@@ -167,6 +171,17 @@ class ExternalActionService:
             result = await call_provider(
                 act_credential, lambda credential: adapter.act(credential, action)
             )
+        except ProviderOutcomeUnknown as exc:
+            logger.warning(
+                "external_action_failed tenant=%s provider=%s error_kind=outcome_unknown",
+                context.tenant_id,
+                provider.value,
+            )
+            message = (
+                "No answer came back, so it may have been created. "
+                f"Check in {provider.value} before trying again."
+            )
+            raise ExternalActionError(message, "outcome_unknown", message) from exc
         except ProviderError as exc:
             error_kind = _ERROR_KINDS.get(type(exc), "provider_error")
             logger.warning(

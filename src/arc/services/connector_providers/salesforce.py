@@ -10,7 +10,6 @@ with new comments, and removals.
 
 import json
 import re
-import time
 from datetime import UTC, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -265,7 +264,12 @@ class SalesforceProviderAdapter:
         fields = [name for name in _TARGETS[target][0] if name in visible]
         if "AccountId" in fields:
             fields[fields.index("AccountId")] = "Account.Name"
-        return ["Id", "SystemModstamp", *fields, *(["CreatedDate"] if "CreatedDate" in visible else [])]
+        return [
+            "Id",
+            "SystemModstamp",
+            *fields,
+            *(["CreatedDate"] if "CreatedDate" in visible else []),
+        ]
 
     async def _page(self, credential, target, fields, where, state, limit):
         sobject = _KNOWLEDGE_OBJECT if target == _KNOWLEDGE else target

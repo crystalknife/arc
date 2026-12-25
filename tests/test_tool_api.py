@@ -103,6 +103,7 @@ class TestToolCatalog:
             "check_service_health",
             "grant_temporary_access",
             "post_channel_message",
+            "create_ticket",
             # Simulated, for the demo skills: registered in development only.
             "open_task",
         }

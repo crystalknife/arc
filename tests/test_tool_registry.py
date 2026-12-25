@@ -49,11 +49,12 @@ def test_platform_catalog_contains_check_service_health():
 
 
 def test_platform_catalog_has_expected_approved_tools():
-    assert len(PLATFORM_TOOLS) == 3
+    assert len(PLATFORM_TOOLS) == 4
     assert {tool.name for tool in PLATFORM_TOOLS} == {
         "check_service_health",
         "grant_temporary_access",
         "post_channel_message",
+        "create_ticket",
     }
 
 
@@ -192,6 +193,7 @@ def test_registry_exposes_only_read_operations():
         "check_service_health",
         "grant_temporary_access",
         "post_channel_message",
+        "create_ticket",
     }
 
 

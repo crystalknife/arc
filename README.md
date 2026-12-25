@@ -125,7 +125,7 @@ ARC is planned as one product of thirteen modules. The status describes the code
 |---:|---|---|---|---|
 | 1 | Multi-tenant platform | Partial | Tenants, memberships, isolation in every query and again in Postgres, usage per tenant | Billing |
 | 2 | Enterprise SSO | Partial | Google sign-in, sessions, five roles stored per tenant | SAML, generic OIDC, SCIM |
-| 3 | Connector pack | Partial | GitHub, Slack and Linear read sync; posting to Slack | Salesforce, HubSpot, Google Workspace; scheduled sync |
+| 3 | Connector pack | Partial | GitHub, Slack and Linear read sync; posting to Slack. HubSpot and Salesforce read sync and ticket creation, not yet run against live accounts | Google Workspace; scheduled sync |
 | 4 | Secure RAG | Partial | PDF, Word and text ingestion, hybrid search, citations, tenant filter | Permissions per document, audit log of questions |
 | 5 | Customer health dashboard | Early | Usage summary, component health | Adoption, SLA targets, alerts |
 | 6 | Webhook engine | Partial | Signatures, idempotency, retries, dead letters | Payload reaches the skill, outbound webhooks |
@@ -151,8 +151,8 @@ request ─► agent (at most 3 steps) ─► skill ─► tool gate ─► tool
                                                   └─► needs approval ─► a second person decides ─► runs once
 ```
 
-The backend is one FastAPI application on Postgres with pgvector, and the web app is React. A skill can call three tools
-today. `post_channel_message` really posts to Slack; `grant_temporary_access` and `check_service_health` are simulated,
+The backend is one FastAPI application on Postgres with pgvector, and the web app is React. A skill can call four tools
+today. `post_channel_message` really posts to Slack, `create_ticket` creates a HubSpot ticket or a Salesforce case; `grant_temporary_access` and `check_service_health` are simulated,
 and exist to exercise the approval path. A development start adds a simulated `open_task` for the demo skills.
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) describes the request path, the AI boundaries and the known limits.
 

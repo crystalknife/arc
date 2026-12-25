@@ -114,6 +114,7 @@ async def test_list_tools_returns_platform_catalog(repositories, db):
         "check_service_health",
         "grant_temporary_access",
         "post_channel_message",
+        "create_ticket",
     }
 
 

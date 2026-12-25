@@ -17,6 +17,8 @@ ARC moves from a team project to a single maintainer.
 
 ### Added
 
+- HubSpot (tickets, deals, companies, notes) and Salesforce (cases, accounts, opportunities, Knowledge articles) connectors,
+  and a `create_ticket` tool that needs approval. They have not been run against live accounts.
 - Skills are typed data that ARC runs itself: inputs, checks, decisions, approvals, tool calls, outputs and final conditions.
   Before, a caller had to send the tool calls and vouch for the preconditions.
 - Five demo skills with their source documents in a development start, and an evaluation of what they decide.

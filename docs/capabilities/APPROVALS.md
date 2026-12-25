@@ -55,6 +55,7 @@ Today the platform catalogue holds three tools:
 | `check_service_health` | low | `ALLOW` | internal, simulated |
 | `grant_temporary_access` | high | `REQUIRE_HUMAN_APPROVAL` | internal |
 | `post_channel_message` | high | `REQUIRE_HUMAN_APPROVAL` | Slack, for real |
+| `create_ticket` | high | `REQUIRE_HUMAN_APPROVAL` | HubSpot or Salesforce |
 
 `post_channel_message` (ADR-013) is the first tool for which an approval
 authorises something a customer cannot undo by deleting a row. Its gate is
