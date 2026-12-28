@@ -75,8 +75,8 @@ All of them are `200` responses. `400` means the inputs do not fit, `409` that t
 
 ## Known limits
 
-- Three tools exist: `post_channel_message` posts to Slack, `grant_temporary_access` and `check_service_health` are
-  simulated. More follow with the connectors. A development start adds a simulated `open_task`, for the five demo skills in
+- Four tools exist: `post_channel_message` posts to Slack, `create_ticket` creates a HubSpot ticket or a Salesforce case,
+  `grant_temporary_access` and `check_service_health` are simulated. A development start adds a simulated `open_task`, for the five demo skills in
   [`src/arc/setup/demo_skills.py`](../../src/arc/setup/demo_skills.py).
 - A run that a webhook started and that waits for an approval cannot be continued yet, because nobody started it.
 - "Or" is written as several cases or steps. There is no loop over a list.

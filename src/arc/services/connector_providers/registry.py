@@ -15,8 +15,11 @@ from arc.services.connector_providers.fake import (
     FakeLinearProvider,
     FakeSlackProvider,
 )
+from arc.services.connector_providers.fake_crm import FakeHubSpotProvider, FakeSalesforceProvider
 from arc.services.connector_providers.github import GitHubProviderAdapter
+from arc.services.connector_providers.hubspot import HubSpotProviderAdapter
 from arc.services.connector_providers.linear import LinearProviderAdapter
+from arc.services.connector_providers.salesforce import SalesforceProviderAdapter
 from arc.services.connector_providers.settings import ConnectorSettings
 from arc.services.connector_providers.slack import SlackProviderAdapter
 
@@ -50,11 +53,15 @@ def build_provider_registry(settings: ConnectorSettings) -> ProviderRegistry:
             ConnectorProvider.GITHUB: GitHubProviderAdapter(),
             ConnectorProvider.SLACK: SlackProviderAdapter(),
             ConnectorProvider.LINEAR: LinearProviderAdapter(),
+            ConnectorProvider.HUBSPOT: HubSpotProviderAdapter(),
+            ConnectorProvider.SALESFORCE: SalesforceProviderAdapter(),
         }
     else:
         adapters = {
             ConnectorProvider.GITHUB: FakeGitHubProvider(),
             ConnectorProvider.SLACK: FakeSlackProvider(),
             ConnectorProvider.LINEAR: FakeLinearProvider(),
+            ConnectorProvider.HUBSPOT: FakeHubSpotProvider(),
+            ConnectorProvider.SALESFORCE: FakeSalesforceProvider(),
         }
     return ProviderRegistry(adapters)

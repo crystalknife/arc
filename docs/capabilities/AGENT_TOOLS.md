@@ -91,6 +91,11 @@ at any layer.
 | `check_service_health` | low | `ALLOW` | Simulated internal services |
 | `grant_temporary_access` | high | `REQUIRE_HUMAN_APPROVAL` | Internal only |
 | `post_channel_message` | high | `REQUIRE_HUMAN_APPROVAL` | **Slack, for real** |
+| `create_ticket` | high | `REQUIRE_HUMAN_APPROVAL` | **A HubSpot ticket or a Salesforce case** |
+
+`create_ticket` takes `provider`, `title` and `description`, and needs a configured connector with target `tickets`
+(HubSpot) or `Case` (Salesforce). A create is never retried after a lost answer: the error says the record may exist.
+HubSpot and Salesforce have not been run against live accounts.
 
 ### Connectors now have a write side
 
@@ -109,7 +114,7 @@ async def act(credential, action) -> ProviderActionResult
 Separate rather than a second method on the same protocol, for two
 reasons. Read-only adapters are not forced to grow a method that exists
 only to raise; and "can this provider act?" is answerable by shape rather
-than by calling it and catching an error. Today only Slack implements it.
+than by calling it and catching an error. Slack, HubSpot and Salesforce implement it.
 
 ### Read and act are different credentials
 

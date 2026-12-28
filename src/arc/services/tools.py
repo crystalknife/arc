@@ -60,6 +60,7 @@ from typing import (
     Dict,
     FrozenSet,
     List,
+    Literal,
     Mapping,
     Optional,
     Pattern,
@@ -135,6 +136,10 @@ class ToolDeniedError(ToolError):
 
 class ToolExecutionError(ToolError):
     """Raised when a platform-approved handler fails during execution."""
+
+    def __init__(self, tool_name: str, user_message: Optional[str] = None):
+        super().__init__(tool_name)
+        self.user_message = user_message
 
 
 # ---------------------------------------------------------------------------
@@ -631,10 +636,69 @@ POST_CHANNEL_MESSAGE_TOOL = ToolDefinition(
     action_handler=_post_channel_message_handler,
 )
 
+#: Where each provider keeps support records: the connector the company must have configured.
+_TICKET_TARGETS = {ConnectorProvider.HUBSPOT: "tickets", ConnectorProvider.SALESFORCE: "Case"}
+
+
+class CreateTicketInput(BaseModel):
+    """Input for ``create_ticket``."""
+
+    provider: Literal["hubspot", "salesforce"]
+    title: str = Field(min_length=1, max_length=255)
+    description: str = Field(min_length=1, max_length=5000)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class CreateTicketOutput(BaseModel):
+    """Output of ``create_ticket``; ``url`` opens the record for a person, when known."""
+
+    tenant_id: str
+    provider: str
+    reference: str
+    url: Optional[str] = None
+
+
+async def _create_ticket_handler(
+    input_data: Dict[str, Any], invocation: ToolInvocation
+) -> Dict[str, Any]:
+    provider = ConnectorProvider(input_data["provider"])
+    outcome = await invocation.external_actions.perform(
+        invocation.context,
+        provider,
+        _TICKET_TARGETS[provider],
+        input_data["description"],
+        title=input_data["title"],
+    )
+    return {
+        "tenant_id": invocation.context.tenant_id,
+        "provider": outcome.provider.value,
+        "reference": outcome.reference,
+        "url": outcome.url,
+    }
+
+
+CREATE_TICKET_TOOL = ToolDefinition(
+    name="create_ticket",
+    version="1",
+    description=(
+        "Create a support ticket in HubSpot or a case in Salesforce, through a connector the "
+        "company configured. Leaves the tenant boundary, so it needs human approval."
+    ),
+    input_model=CreateTicketInput,
+    output_model=CreateTicketOutput,
+    required_permissions=frozenset({TOOL_EXECUTE, CONNECTOR_ACT}),
+    risk_level=ToolRiskLevel.HIGH,
+    execution_policy=ToolExecutionPolicy(mode=ToolExecutionPolicyMode.REQUIRE_HUMAN_APPROVAL),
+    audit_policy=ToolAuditPolicy(record_summary_only=True),
+    action_handler=_create_ticket_handler,
+)
+
 PLATFORM_TOOLS: Tuple[ToolDefinition, ...] = (
     SERVICE_HEALTH_TOOL,
     GRANT_TEMPORARY_ACCESS_TOOL,
     POST_CHANNEL_MESSAGE_TOOL,
+    CREATE_TICKET_TOOL,
 )
 
 
@@ -1050,7 +1114,7 @@ class ToolExecutionService:
                 )
             else:
                 output = tool.handler(input_data, context.tenant_id)
-        except Exception:
+        except Exception as exc:
             await self._record_failure(
                 context=context,
                 user_id=principal.user_id,
@@ -1061,7 +1125,7 @@ class ToolExecutionService:
                 input_summary=_summarize(input_data),
                 error_kind="execution_error",
             )
-            raise ToolExecutionError(tool_name)
+            raise ToolExecutionError(tool_name, getattr(exc, "user_message", None))
 
         await self._record_success(
             context=context,
