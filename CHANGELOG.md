@@ -17,6 +17,8 @@ ARC moves from a team project to a single maintainer.
 
 ### Added
 
+- [Self-hosting](docs/SELF-HOSTING.md): `deploy/arc.sh setup` runs the web app and API on one address with HTTPS. The same
+  script adds and removes companies, backs up, restores, updates and rolls back. A version tag publishes the images.
 - A public demo build of the web app: recorded from a running ARC, read-only, hosted as static files.
 - A front page for the public site: a scroll-driven refund procedure, safety rules to try, and the module status read from
   the README.

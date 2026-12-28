@@ -4,6 +4,7 @@
 |---|---|
 | [`PRODUCT.md`](PRODUCT.md) | What ARC is for, who uses it, the 13 modules and their status |
 | [`ROADMAP.md`](ROADMAP.md) | What gets built next, and in what order |
+| [`SELF-HOSTING.md`](SELF-HOSTING.md) | How to set up, back up, update and restore your own ARC |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | How a request, an answer and an action travel through the system, and the known limits |
 | [`capabilities/ASK_ARC.md`](capabilities/ASK_ARC.md) | How questions are answered from company knowledge |
 | [`capabilities/SKILLS.md`](capabilities/SKILLS.md) | What a skill consists of, how it is reviewed, and how it runs |

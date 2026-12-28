@@ -1,0 +1,103 @@
+# Production ARC on one machine. Run it through deploy/arc.sh, which writes .env and picks the images.
+name: arc-selfhost
+
+x-service: &service
+  restart: unless-stopped
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+services:
+  postgres:
+    <<: *service
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: arc
+      POSTGRES_USER: arc
+      POSTGRES_PASSWORD: ${ARC_DB_PASSWORD:?run deploy/arc.sh setup}
+    volumes:
+      - db:/var/lib/postgresql/data
+    tmpfs: [/tmp, /var/run/postgresql]
+    networks: [db]
+    mem_limit: 1g
+    healthcheck:
+      # Over TCP: the temporary server of the first start listens on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "arc", "-d", "arc"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 120s
+      start_interval: 2s
+
+  arc:
+    <<: *service
+    image: ${ARC_IMAGE:-arc-selfhost:local}
+    build:
+      context: ..
+      target: production
+    # The app already logs each request by route. Uvicorn's own log would add query strings,
+    # which hold the sign-in code.
+    command: [uvicorn, arc.main:app, --host, 0.0.0.0, --port, "8000", --no-access-log]
+    env_file: ${ARC_ENV_FILE:-.env}
+    environment:
+      # Fixed here, so no setting can turn on the password-free development sign-in.
+      APP_ENV: production
+      DATABASE_URL: postgresql://arc:${ARC_DB_PASSWORD:?run deploy/arc.sh setup}@postgres:5432/arc
+      # Only the web container reaches this port, and it overwrites X-Forwarded-For.
+      FORWARDED_ALLOW_IPS: "*"
+    cap_drop: [ALL]
+    tmpfs: [/tmp, /app/.cache]
+    networks: [db, default]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      # Migrations run before the app answers, and arc.sh decides how long to wait for them.
+      start_period: 1h
+      start_interval: 2s
+
+  web:
+    <<: *service
+    image: ${ARC_WEB_IMAGE:-arc-selfhost-web:local}
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    environment:
+      ARC_SITE: ${ARC_SITE:-:80}
+    ports:
+      - "${ARC_BIND:-127.0.0.1}:${ARC_HTTP_PORT:-80}:80"
+      # Empty on localhost, where nothing listens on 443: Docker then picks a free port.
+      - "${ARC_BIND:-127.0.0.1}:${ARC_HTTPS_PORT-443}:443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    depends_on:
+      arc:
+        condition: service_healthy
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+
+networks:
+  # No route out, and no route from the web container.
+  db:
+    internal: true
+
+volumes:
+  db:
+  caddy-data:
+  caddy-config:

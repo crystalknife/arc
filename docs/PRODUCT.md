@@ -29,7 +29,7 @@ Status is what the code does today, not what is planned.
 | 4 | Secure RAG | Upload, hybrid search, citations, tenant filter | Permissions per document, audit log of questions, measured quality with real models |
 | 5 | Customer health dashboard | Usage summary, component health | Adoption, SLA targets, alerts |
 | 6 | Webhook engine | Signature check, retries with backoff, dead letters, idempotency | Payload reaches the skill, outbound webhooks, endpoint setup in the UI |
-| 7 | One-click deployment | Container image | Serving the UI, provisioning, migrations, backups, rollback |
+| 7 | One-click deployment | Self-hosting with one command: web app and API with HTTPS, adding and removing companies, migrations, backups, restore, updates with rollback | Updates without downtime, more than one machine, encrypted backups |
 | 8 | PII redaction | Detection and masking before storage and of questions; the agent's model sees placeholders | Compliance log, export and erasure |
 | 9 | Incident response | Structured logs with request ids | Tracing, incidents, post-mortems, customer messages |
 | 10 | Metering and billing | API and model usage recorded per tenant | Metered features, Stripe |
