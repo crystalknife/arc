@@ -61,6 +61,50 @@ class PostgreSQLTenantRepository:
         async with self.db.transaction() as conn:
             await conn.execute("DELETE FROM tenants WHERE id = $1", tenant_id)
 
+    async def find(self, tenant_id: str, name: str) -> Tuple[str, str] | None:
+        """The id and name of a company that has this id, or this name in any case."""
+        async with self.db._connection_pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT id, name FROM tenants WHERE id = $1 OR LOWER(name) = LOWER($2)",
+                tenant_id,
+                name,
+            )
+            return (row["id"], row["name"]) if row else None
+
+    async def row_counts(self, tenant_id: str) -> dict[str, int]:
+        """Rows that ``delete_with_members`` removes, by table. Empty tables are left out."""
+        async with self.db.transaction() as conn:
+            # From the catalogue, so a new tenant table cannot be forgotten here.
+            tables = await conn.fetch(
+                "SELECT table_name FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND column_name = 'tenant_id' ORDER BY 1"
+            )
+            counts = {}
+            for table in (row["table_name"] for row in tables):
+                counts[table] = await conn.fetchval(
+                    f'SELECT COUNT(*) FROM "{table}" WHERE tenant_id = $1', tenant_id
+                )
+            counts["users"] = len(await self._only_in(conn, tenant_id))
+            return {table: count for table, count in counts.items() if count}
+
+    async def delete_with_members(self, tenant_id: str) -> None:
+        """Delete a company, its data and the accounts that belong to no other company."""
+        async with self.db.transaction() as conn:
+            users = await self._only_in(conn, tenant_id)
+            await conn.execute("DELETE FROM tenants WHERE id = $1", tenant_id)
+            await conn.execute("DELETE FROM users WHERE id = ANY($1)", users)
+
+    @staticmethod
+    async def _only_in(conn, tenant_id: str) -> list[str]:
+        """Members of this company only. Platform administrators are never listed."""
+        rows = await conn.fetch(
+            "SELECT u.id FROM users u JOIN memberships m ON m.user_id = u.id "
+            "WHERE m.tenant_id = $1 AND NOT u.is_platform_admin AND NOT EXISTS ("
+            "SELECT FROM memberships o WHERE o.user_id = u.id AND o.tenant_id <> $1)",
+            tenant_id,
+        )
+        return [row["id"] for row in rows]
+
 
 class PostgreSQLUserRepository:
     """PostgreSQL implementation of the UserRepository contract."""

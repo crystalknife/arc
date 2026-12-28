@@ -3,8 +3,8 @@
 Rules for a migration:
 
 - It never changes after it was merged. Fix a mistake with a new file.
-- The release before it must still work on the new schema, because a rollback
-  brings back the old code and not the old database. Add first, remove later.
+- The release before it must still work on the new schema, so going back to the old
+  code does not force a restore that loses newer data. Add first, remove later.
 """
 
 import logging

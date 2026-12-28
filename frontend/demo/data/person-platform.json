@@ -74,11 +74,11 @@
    "data": {
     "window_hours": 24,
     "http": {
-     "total_requests": 1629,
+     "total_requests": 162,
      "error_count": 0,
      "error_rate": 0,
-     "avg_duration_ms": 27.72,
-     "p95_duration_ms": 88
+     "avg_duration_ms": 70.39,
+     "p95_duration_ms": 252.95
     },
     "tool_activity_total": 1,
     "tool_failures_total": 0,
@@ -104,32 +104,32 @@
       "name": "Northstar Digital",
       "status": "active",
       "industry": "Marketing",
-      "created_at": "2026-12-25T08:39:05.174312+00:00",
-      "updated_at": "2026-12-25T08:39:05.174312+00:00"
+      "created_at": "2026-12-28T06:50:37.541345+00:00",
+      "updated_at": "2026-12-28T06:50:37.541345+00:00"
      },
      {
       "id": "ref-vertex-solutions",
       "name": "Vertex Solutions",
       "status": "active",
       "industry": "Financial Services",
-      "created_at": "2026-12-25T08:39:05.171365+00:00",
-      "updated_at": "2026-12-25T08:39:05.171365+00:00"
+      "created_at": "2026-12-28T06:50:37.527290+00:00",
+      "updated_at": "2026-12-28T06:50:37.527290+00:00"
      },
      {
       "id": "ref-nova-systems",
       "name": "Nova Systems",
       "status": "active",
       "industry": "Consulting",
-      "created_at": "2026-12-25T08:39:05.168878+00:00",
-      "updated_at": "2026-12-25T08:39:05.168878+00:00"
+      "created_at": "2026-12-28T06:50:37.517310+00:00",
+      "updated_at": "2026-12-28T06:50:37.517310+00:00"
      },
      {
       "id": "ref-acme-technologies",
       "name": "Acme Technologies",
       "status": "active",
       "industry": "Technology",
-      "created_at": "2026-12-25T08:39:05.164796+00:00",
-      "updated_at": "2026-12-25T08:39:05.164796+00:00"
+      "created_at": "2026-12-28T06:50:37.507621+00:00",
+      "updated_at": "2026-12-28T06:50:37.507621+00:00"
      }
     ],
     "total": 4,
@@ -154,8 +154,8 @@
         "application_role": "employee"
        }
       ],
-      "created_at": "2026-12-25T08:39:05.302415+00:00",
-      "updated_at": "2026-12-25T08:39:05.302415+00:00"
+      "created_at": "2026-12-28T06:50:37.905404+00:00",
+      "updated_at": "2026-12-28T06:50:37.905404+00:00"
      },
      {
       "id": "ref-northstar-digital-employee-1",
@@ -170,8 +170,8 @@
         "application_role": "employee"
        }
       ],
-      "created_at": "2026-12-25T08:39:05.296804+00:00",
-      "updated_at": "2026-12-25T08:39:05.296804+00:00"
+      "created_at": "2026-12-28T06:50:37.885699+00:00",
+      "updated_at": "2026-12-28T06:50:37.885699+00:00"
      },
      {
       "id": "ref-northstar-digital-ops-user",
@@ -186,8 +186,8 @@
         "application_role": "operations_user"
        }
       ],
-      "created_at": "2026-12-25T08:39:05.291139+00:00",
-      "updated_at": "2026-12-25T08:39:05.291139+00:00"
+      "created_at": "2026-12-28T06:50:37.856782+00:00",
+      "updated_at": "2026-12-28T06:50:37.856782+00:00"
      },
      {
       "id": "ref-northstar-digital-company-admin",
@@ -202,8 +202,8 @@
         "application_role": "company_administrator"
        }
       ],
-      "created_at": "2026-12-25T08:39:05.284746+00:00",
-      "updated_at": "2026-12-25T08:39:05.284746+00:00"
+      "created_at": "2026-12-28T06:50:37.836952+00:00",
+      "updated_at": "2026-12-28T06:50:37.836952+00:00"
      },
      {
       "id": "ref-vertex-solutions-employee-2",
@@ -218,8 +218,8 @@
         "application_role": "employee"
        }
       ],
-      "created_at": "2026-12-25T08:39:05.276770+00:00",
-      "updated_at": "2026-12-25T08:39:05.276770+00:00"
+      "created_at": "2026-12-28T06:50:37.822889+00:00",
+      "updated_at": "2026-12-28T06:50:37.822889+00:00"
      },
      {
       "id": "ref-vertex-solutions-employee-1",
@@ -234,8 +234,8 @@
         "application_role": "employee"
        }
       ],
-      "created_at": "2026-12-25T08:39:05.266808+00:00",
-      "updated_at": "2026-12-25T08:39:05.266808+00:00"
+      "created_at": "2026-12-28T06:50:37.801000+00:00",
+      "updated_at": "2026-12-28T06:50:37.801000+00:00"
      },
      {
       "id": "ref-vertex-solutions-ops-user",
@@ -250,8 +250,8 @@
         "application_role": "operations_user"
        }
       ],
-      "created_at": "2026-12-25T08:39:05.259910+00:00",
-      "updated_at": "2026-12-25T08:39:05.259910+00:00"
+      "created_at": "2026-12-28T06:50:37.782178+00:00",
+      "updated_at": "2026-12-28T06:50:37.782178+00:00"
      },
      {
       "id": "ref-vertex-solutions-company-admin",
@@ -266,8 +266,8 @@
         "application_role": "company_administrator"
        }
       ],
-      "created_at": "2026-12-25T08:39:05.251599+00:00",
-      "updated_at": "2026-12-25T08:39:05.251599+00:00"
+      "created_at": "2026-12-28T06:50:37.749797+00:00",
+      "updated_at": "2026-12-28T06:50:37.749797+00:00"
      },
      {
       "id": "ref-nova-systems-employee-2",
@@ -282,8 +282,8 @@
         "application_role": "employee"
        }
       ],
-      "created_at": "2026-12-25T08:39:05.223608+00:00",
-      "updated_at": "2026-12-25T08:39:05.223608+00:00"
+      "created_at": "2026-12-28T06:50:37.733290+00:00",
+      "updated_at": "2026-12-28T06:50:37.733290+00:00"
      },
      {
       "id": "ref-nova-systems-employee-1",
@@ -298,8 +298,8 @@
         "application_role": "employee"
        }
       ],
-      "created_at": "2026-12-25T08:39:05.217582+00:00",
-      "updated_at": "2026-12-25T08:39:05.217582+00:00"
+      "created_at": "2026-12-28T06:50:37.708621+00:00",
+      "updated_at": "2026-12-28T06:50:37.708621+00:00"
      },
      {
       "id": "ref-nova-systems-ops-user",
@@ -314,8 +314,8 @@
         "application_role": "operations_user"
        }
       ],
-      "created_at": "2026-12-25T08:39:05.211602+00:00",
-      "updated_at": "2026-12-25T08:39:05.211602+00:00"
+      "created_at": "2026-12-28T06:50:37.686146+00:00",
+      "updated_at": "2026-12-28T06:50:37.686146+00:00"
      },
      {
       "id": "ref-nova-systems-company-admin",
@@ -330,8 +330,8 @@
         "application_role": "company_administrator"
        }
       ],
-      "created_at": "2026-12-25T08:39:05.205298+00:00",
-      "updated_at": "2026-12-25T08:39:05.205298+00:00"
+      "created_at": "2026-12-28T06:50:37.658095+00:00",
+      "updated_at": "2026-12-28T06:50:37.658095+00:00"
      },
      {
       "id": "ref-acme-technologies-employee-2",
@@ -346,8 +346,8 @@
         "application_role": "employee"
        }
       ],
-      "created_at": "2026-12-25T08:39:05.200117+00:00",
-      "updated_at": "2026-12-25T08:39:05.200117+00:00"
+      "created_at": "2026-12-28T06:50:37.633271+00:00",
+      "updated_at": "2026-12-28T06:50:37.633271+00:00"
      },
      {
       "id": "ref-acme-technologies-employee-1",
@@ -362,8 +362,8 @@
         "application_role": "employee"
        }
       ],
-      "created_at": "2026-12-25T08:39:05.193709+00:00",
-      "updated_at": "2026-12-25T08:39:05.193709+00:00"
+      "created_at": "2026-12-28T06:50:37.609946+00:00",
+      "updated_at": "2026-12-28T06:50:37.609946+00:00"
      },
      {
       "id": "ref-acme-technologies-ops-user",
@@ -378,8 +378,8 @@
         "application_role": "operations_user"
        }
       ],
-      "created_at": "2026-12-25T08:39:05.188478+00:00",
-      "updated_at": "2026-12-25T08:39:05.188478+00:00"
+      "created_at": "2026-12-28T06:50:37.585722+00:00",
+      "updated_at": "2026-12-28T06:50:37.585722+00:00"
      },
      {
       "id": "ref-acme-technologies-company-admin",
@@ -394,8 +394,8 @@
         "application_role": "company_administrator"
        }
       ],
-      "created_at": "2026-12-25T08:39:05.181596+00:00",
-      "updated_at": "2026-12-25T08:39:05.181596+00:00"
+      "created_at": "2026-12-28T06:50:37.564168+00:00",
+      "updated_at": "2026-12-28T06:50:37.564168+00:00"
      },
      {
       "id": "ref-platform-admin",
@@ -403,8 +403,8 @@
       "username": "Platform Administrator",
       "status": "active",
       "memberships": [],
-      "created_at": "2026-12-25T08:39:05.177367+00:00",
-      "updated_at": "2026-12-25T08:39:05.177367+00:00"
+      "created_at": "2026-12-28T06:50:37.553780+00:00",
+      "updated_at": "2026-12-28T06:50:37.553780+00:00"
      }
     ],
     "total": 17,

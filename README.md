@@ -17,6 +17,7 @@ inside strict tenant, permission and approval boundaries.**
 
 [Demo](#public-demo) ·
 [Quickstart](#quickstart) ·
+[Self-hosting](#self-hosting) ·
 [The 13 modules](#the-13-modules) ·
 [How it works](#how-it-works) ·
 [Evaluation](#evaluation) ·
@@ -40,9 +41,9 @@ ARC is a multi-tenant platform built around that gap. It has two halves:
   connectors, webhooks, PII redaction, approvals, audit and usage records.
 
 > [!NOTE]
-> ARC is under active development and is not hosted publicly yet. It drafts skills from documents, and a person reviews and
-> publishes them; how well free models do that is not measured yet. [The 13 modules](#the-13-modules) says what works now
-> and what does not.
+> ARC is under active development. There is no hosted service: look at the [demo](#public-demo), then
+> [run it yourself](#self-hosting). ARC drafts skills from documents, and a person reviews and publishes them; how well free
+> models do that is not measured yet. [The 13 modules](#the-13-modules) says what works now and what does not.
 
 ## Highlights
 
@@ -126,6 +127,18 @@ cd frontend && npm run lint && npm test && npm run build   # web app
 npx playwright install chromium && npm run test:e2e        # browser tests; the stack must be running
 ```
 
+## Self-hosting
+
+On any machine with Docker, one command starts a production ARC: web app and API on one address, HTTPS for your domain,
+and real AI providers.
+
+```bash
+bash deploy/arc.sh setup
+```
+
+The same script adds a company, backs up, restores, and updates; an update that does not start goes back by itself, data
+included. [`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) has the requirements and the Google sign-in steps.
+
 ## The 13 modules
 
 ARC is planned as one product of thirteen modules. The status describes the code today, not the plan.
@@ -138,7 +151,7 @@ ARC is planned as one product of thirteen modules. The status describes the code
 | 4 | Secure RAG | Partial | PDF, Word and text ingestion, hybrid search, citations, tenant filter | Permissions per document, audit log of questions |
 | 5 | Customer health dashboard | Early | Usage summary, component health | Adoption, SLA targets, alerts |
 | 6 | Webhook engine | Partial | Signatures, idempotency, retries, dead letters | Payload reaches the skill, outbound webhooks |
-| 7 | One-click deployment | Early | Container image | Hosting, provisioning, migrations, backups, rollback |
+| 7 | One-click deployment | Partial | Self-hosting with one command, HTTPS, adding companies, backups, updates with rollback | Updates without downtime, more than one machine, encrypted backups |
 | 8 | PII redaction | Partial | Masking before storage and of questions | Compliance log, export and erasure |
 | 9 | Incident response | Early | Structured logs with request ids | Tracing, incidents, post-mortems, customer messages |
 | 10 | Metering and billing | Early | API and model usage recorded per tenant | Metered features, Stripe |
@@ -190,6 +203,7 @@ src/arc/
 └── db/migrations/    The database schema, one numbered file per change
 frontend/             The web app and its browser tests (React, Vite, Tailwind, Playwright)
 tests/                Backend tests; tests/evaluation covers AI behaviour
+deploy/               Production compose file, web server and the arc.sh script
 demo/                 Documents of a fictional company, with questions and expected answers
 docs/                 Product, architecture, capabilities, evaluation and decisions
 scripts/              Measurement scripts
@@ -206,6 +220,7 @@ scripts/              Measurement scripts
 | Connecting Slack, HubSpot, Salesforce, Google and others | [`CONNECTORS.md`](docs/capabilities/CONNECTORS.md) |
 | Measurements | [`PII_SPACY_MODEL.md`](docs/evaluation/PII_SPACY_MODEL.md), [`RELEVANCE_FLOOR.md`](docs/evaluation/RELEVANCE_FLOOR.md) |
 | Decision records | [`docs/decisions/`](docs/decisions/README.md) |
+| Running ARC for real | [`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) |
 | Security policy | [`SECURITY.md`](SECURITY.md) |
 | Changes | [`CHANGELOG.md`](CHANGELOG.md) |
 | Full index | [`docs/README.md`](docs/README.md) |
@@ -214,11 +229,11 @@ scripts/              Measurement scripts
 
 ARC began as a four-person project. Since December 2026 it has one maintainer, who has cleaned up the repository and set
 its direction around the thirteen modules. The foundation works: tenants isolated by the database itself, roles,
-knowledge, cited answers, skills drafted from documents and run by an agent, approvals, webhooks and usage records. What ARC still lacks is what makes it a product:
+knowledge, cited answers, skills drafted from documents and run by an agent, approvals, webhooks, usage records and
+self-hosting with one command. What ARC still lacks is what makes it a product:
 
-- one-command installation with backups and rollback, for people who run it themselves;
 - enterprise sign-in and permissions per document;
-- connectors for the systems companies use most, and measured results with real models.
+- connectors tested against live accounts, and measured results with real models.
 
 ## Contributing
 

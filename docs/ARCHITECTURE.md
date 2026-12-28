@@ -93,6 +93,13 @@ schedule (each minute) -> connector.sync job -> adapter.fetch(cursor) -> PII gua
 - To add a provider: an adapter with its fake, an entry in `registry.py`, `targets.py` and, for sign-in, `oauth.py`, and its
   label in `frontend/src/pages/connectors/providers.js`.
 
+## In production
+
+`deploy/compose.yml` runs three containers. Caddy serves the built web app, passes `/api/*` to the app without the
+prefix and holds the certificates. The app is the image from `Dockerfile`. Postgres has no published port and sits on a
+network with no route out. `deploy/arc.sh` sets the stack up and backs it up; an update stops the app, takes a backup and,
+if the new version does not become healthy, restores that backup under the old images ([self-hosting](SELF-HOSTING.md)).
+
 ## Public demo
 
 A static site on Cloudflare Pages: a front page that explains ARC, and a read-only copy of the web app behind it. No server

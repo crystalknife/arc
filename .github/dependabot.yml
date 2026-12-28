@@ -32,7 +32,7 @@ updates:
         update-types: [minor, patch]
 
   - package-ecosystem: docker
-    directory: /
+    directories: [/, /deploy]
     schedule:
       interval: monthly
     ignore:
