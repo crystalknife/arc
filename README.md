@@ -15,6 +15,7 @@ inside strict tenant, permission and approval boundaries.**
 [![PostgreSQL](https://img.shields.io/badge/postgresql-17%20%2B%20pgvector-4169E1?logo=postgresql&logoColor=white)](docker-compose.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](#license)
 
+[Demo](#public-demo) ·
 [Quickstart](#quickstart) ·
 [The 13 modules](#the-13-modules) ·
 [How it works](#how-it-works) ·
@@ -59,6 +60,14 @@ ARC is a multi-tenant platform built around that gap. It has two halves:
 | **Fails closed** | Outside development, ARC refuses to start on fake AI providers or the example secrets. |
 | **Runs offline** | The whole stack starts on a laptop with local stand-ins for the AI providers: no key and no network. |
 
+## Public demo
+
+[Look around ARC in your browser][demo] without installing anything. It is the real web app answering from a recording of a
+running ARC with fictional companies: choose who to be, open pages and documents, change nothing. How it is built and
+re-recorded: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#public-demo).
+
+[demo]: https://arc-company-brain.pages.dev
+
 ## Quickstart
 
 Requires Docker, and Node.js 22.19 or newer for the web app.
@@ -75,6 +84,10 @@ cd frontend && npm ci && npm run dev
 
 The first build downloads a language model of about 400 MB. Open the web app and pick a demo person: development mode
 creates four demo companies and signs you in without a password, so never expose it beyond your own machine.
+
+**Run a procedure.** Acme Technologies starts with five published skills: hardware refund, pricing exception, client
+escalation, employee onboarding and engineering incident. Open Skills, or read their rules in
+[`demo/knowledge`](demo/knowledge).
 
 **Give a demo company something to know** (seven policies and guides; needs Python 3.10+, no packages):
 
@@ -149,8 +162,8 @@ request ─► agent (at most 3 steps) ─► skill ─► tool gate ─► tool
 
 The backend is one FastAPI application on Postgres with pgvector, and the web app is React. A skill can call three tools
 today. `post_channel_message` really posts to Slack; `grant_temporary_access` and `check_service_health` are simulated,
-and exist to exercise the approval path. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) describes the request path, the AI
-boundaries and the known limits.
+and exist to exercise the approval path. A development start adds a simulated `open_task` for the demo skills.
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) describes the request path, the AI boundaries and the known limits.
 
 ## Evaluation
 
@@ -161,6 +174,9 @@ boundaries and the known limits.
   A model 430 MB smaller found 77 and was rejected ([report](docs/evaluation/PII_SPACY_MODEL.md)).
 - **Retrieval thresholds:** ARC ships no default relevance floor, because a good value depends on the documents
   ([how to measure yours](docs/evaluation/RELEVANCE_FLOOR.md)).
+- **Procedures:** 21 cases check what the five demo skills decide: done, refused with the right reason, approval needed,
+  exception applied. The same cases as plain sentences run against a real model with
+  `CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_AI_TOKEN=... pytest -s tests/evaluation/test_demo_skills.py`.
 - **Not measured yet:** the quality of answers and agent decisions with a real language model. No claim is made about it.
 
 ## Repository layout
@@ -196,12 +212,12 @@ scripts/              Measurement scripts
 ## Project status
 
 ARC began as a four-person project. Since December 2026 it has one maintainer, who has cleaned up the repository and set
-its direction around the thirteen modules. The foundation works: tenants, roles, knowledge, cited answers, skills,
-approvals, webhooks and usage records. What ARC still lacks is what makes it a product:
+its direction around the thirteen modules. The foundation works: tenants isolated by the database itself, roles,
+knowledge, cited answers, skills drafted from documents and run by an agent, approvals, webhooks and usage records. What ARC still lacks is what makes it a product:
 
-- a hosted version, with migrations, backups and rollback;
-- enterprise sign-in and isolation enforced by the database itself;
-- skills extracted from a company's own data, and measured results with real models.
+- one-command installation with backups and rollback, for people who run it themselves;
+- enterprise sign-in and permissions per document;
+- connectors for the systems companies use most, and measured results with real models.
 
 ## Contributing
 

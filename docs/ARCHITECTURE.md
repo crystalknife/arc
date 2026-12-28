@@ -47,6 +47,10 @@ document ids -> job -> split at headings -> model: which procedures? -> model: r
 Agent (at most 3 steps) -> SkillExecutionService -> ToolExecutionService -> tool
 ```
 
+- The agent masks the goal, shows the model each runnable skill with its inputs, and gets back a skill with values, a question or "finished". Code checks that text and numbers stand in the person's words or an earlier result; a date, a choice or a yes needs words quoted from there. What is missing is asked, never guessed. Real values replace the placeholders only in the inputs of a skill.
+- `SkillExecutionService` runs the published version step by step: it compares values and fills texts, and never evaluates code. The run is stored as failed before the first step, so a crash never looks like success.
+- A run that waits for a person keeps its values encrypted, and exactly one request can continue it.
+
 `ToolExecutionService` is the only place an action happens. It checks permission, policy, approval and input, then executes and writes the audit record. An approval is bound to a digest of the exact arguments, needs a second person and works once. See [capabilities](capabilities/).
 
 ## Work outside a request
@@ -69,6 +73,46 @@ worker:  claim (FOR UPDATE SKIP LOCKED) -> run_handler(tenant_id, ...) -> succee
 - `GET /tenants/{id}/jobs` shows a person their own jobs, or all of the company's with `observability:read`.
 
 Model, embedding, PII and key-fetch calls are blocking libraries, so they always run in a worker thread (`call_llm`, `run_in_threadpool`).
+
+## Public demo
+
+A static site on Cloudflare Pages: a front page that explains ARC, and a read-only copy of the web app behind it. No server
+and no database.
+
+- `npm run build:demo` writes `frontend/dist-demo`. The one switch is the `demo-mode` alias in `vite.config.js`: the API
+  client gets an adapter that answers from `frontend/demo/data/`, and the sign-in page becomes a choice of person. The
+  normal build contains none of it, and `demo/check.mjs` fails the build if it does or if the site holds anything secret.
+- `src/demo/on/entry.jsx` is the site's entry. `/` loads only the front page (`src/demo/on/site/`), every other path only the
+  app, so neither pays for the other. The palette and its meaning are in `src/demo/on/fonts.css`: each marker colour stands
+  for one kind of skill step.
+- The scene on the front page is a function of the scroll position (`site/timeline.js`); `site/scene.js` puts it on the page.
+  With reduced motion, in a very low window or after an error the page shows the same story standing still.
+- The module list and the quickstart commands on the front page are read from `README.md` during the build
+  (`demo/readme.mjs`). Change the README, not the page.
+- The picture that links show is `demo/social.png`. After changing the first screen, run `npm run build:demo` and
+  `npm run social:demo`. Its address is `SITE` in `vite.config.js`.
+- `npm run test:demo` checks the front page and opens every page as every person. It fails on a blank page, an error or a
+  request that was not recorded.
+- Recorded timestamps move forward by the whole days since the recording (`src/demo/shiftTimes.js`).
+- Answers from the fake model are never stored; the site then hides the question box.
+- Pages that call nothing new are picked up by the recorder from the app's navigation, links and buttons. Search is not
+  recorded. A new page needs a new recording.
+
+**Record again** (start ARC and load the demo knowledge as in the [Quickstart](../README.md#quickstart); set a real
+`LLM_PROVIDER` and `LLM_MODEL` in `.env` to record answers), then commit `frontend/demo/data/`:
+
+```bash
+cd frontend && npm run record:demo   # ARC_API_URL if the API is not on http://localhost:8000
+```
+
+It runs three demo skills if none ran yet (one done, one refused, one waiting for a person), signs in as each person in
+`demo/people.json`, asks the questions in `demo/questions.json`, then builds the site and fails if a page or button leads to
+something that was not recorded.
+
+**Publish.** Create the Pages project once (`npx wrangler pages project create arc-company-brain --production-branch main`) and set
+the repository secrets `CLOUDFLARE_API_TOKEN` (permission: Cloudflare Pages, Edit) and `CLOUDFLARE_ACCOUNT_ID`.
+`.github/workflows/demo-site.yml` then deploys every push to `main`. Pages serves `index.html` for unknown paths because
+the site has no `404.html`, so deep links survive a reload.
 
 ## Known limits
 
