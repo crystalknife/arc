@@ -38,7 +38,7 @@ status_of() { curl -s -o "$WORK/body" -w '%{http_code}' "$@"; }
 checkout() {
     mkdir -p "$1"
     git ls-files -z --cached --others --exclude-standard -- \
-        Dockerfile .dockerignore pyproject.toml src scripts frontend deploy | xargs -0 cp --parents -t "$1"
+        Dockerfile .dockerignore pyproject.toml src scripts demo frontend deploy | xargs -0 cp --parents -t "$1"
 }
 
 cleanup() {
