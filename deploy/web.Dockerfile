@@ -1,5 +1,5 @@
 # The web app, built and served by Caddy, which also passes /api/* to ARC.
-FROM node:24-slim AS build
+FROM node:26-slim AS build
 WORKDIR /web
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
