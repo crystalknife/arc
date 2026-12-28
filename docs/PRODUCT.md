@@ -25,7 +25,7 @@ Status is what the code does today, not what is planned.
 |---|---|---|---|
 | 1 | Multi-tenant platform | Tenants, memberships, isolation in every query and again in Postgres (row-level security), usage per tenant | Billing |
 | 2 | Enterprise SSO | Google sign-in, sessions, five roles stored per tenant | SAML, generic OIDC, SCIM |
-| 3 | Connector pack | GitHub, Slack and Linear read sync; Slack posting | Salesforce, HubSpot, Google Workspace, scheduled and incremental sync |
+| 3 | Connector pack | GitHub, Slack, Linear, HubSpot, Salesforce, Google Drive and Gmail: scheduled, incremental sync with sign-in or token; Slack posting and ticket creation after approval | Tests against live HubSpot, Salesforce and Google accounts; Google Calendar; custom fields |
 | 4 | Secure RAG | Upload, hybrid search, citations, tenant filter | Permissions per document, audit log of questions, measured quality with real models |
 | 5 | Customer health dashboard | Usage summary, component health | Adoption, SLA targets, alerts |
 | 6 | Webhook engine | Signature check, retries with backoff, dead letters, idempotency | Payload reaches the skill, outbound webhooks, endpoint setup in the UI |

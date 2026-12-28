@@ -236,6 +236,27 @@ async def test_an_expired_cursor_starts_over_and_finds_what_was_deleted(world):
     assert (await world.config(connector)).sync_cursor == "x"
 
 
+async def test_a_weekly_full_read_finds_what_the_provider_did_not_report(world):
+    connector = await world.connector()
+    await world.service({None: _page(1, 2)}).sync(world.context, connector.id)
+    pages = {"end": _page(), None: _page(2)}
+
+    await world.service(pages).sync(world.context, connector.id)
+    assert world.provider.asked == ["end"]
+    assert await world.stored() == ["r1", "r2"]
+
+    await world.sql(
+        "UPDATE connector_configs SET last_full_read_at = now() - INTERVAL '8 days' "
+        "WHERE id = $1 RETURNING id",
+        connector.id,
+    )
+    await world.service(pages).sync(world.context, connector.id)
+    assert await world.stored() == ["r2"]
+    # The week starts again.
+    await world.service(pages).sync(world.context, connector.id)
+    assert world.provider.asked == ["end"]
+
+
 async def test_a_deleted_record_disappears_from_search(world):
     connector = await world.connector()
     await world.service({None: _page(1, 2)}).sync(world.context, connector.id)

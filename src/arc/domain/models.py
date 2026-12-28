@@ -291,6 +291,7 @@ class ConnectorConfig:
     sync_cursor: Optional[str] = None
     #: Set while everything is read from the beginning.
     read_started_at: Optional[datetime] = None
+    last_full_read_at: Optional[datetime] = None
     #: Minutes between scheduled syncs; 0 is off.
     sync_minutes: int = 60
     next_sync_at: Optional[datetime] = None

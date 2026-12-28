@@ -21,6 +21,19 @@ class OAuthProvider:
     authorize_params: Mapping[str, str] = field(default_factory=dict)
 
 
+def _google(scope: str) -> OAuthProvider:
+    """Both Google connectors use one app, apart from the one for sign-in (see .env.example)."""
+    return OAuthProvider(
+        authorize_url="https://accounts.google.com/o/oauth2/v2/auth",
+        token_url="https://oauth2.googleapis.com/token",
+        read_scopes=(f"https://www.googleapis.com/auth/{scope}",),
+        client_id_setting="GOOGLE_CONNECTOR_CLIENT_ID",
+        client_secret_setting="GOOGLE_CONNECTOR_CLIENT_SECRET",
+        # Without "consent" Google sends a refresh token only the first time a person agrees.
+        authorize_params={"access_type": "offline", "prompt": "consent"},
+    )
+
+
 OAUTH_PROVIDERS: Dict[ConnectorProvider, OAuthProvider] = {
     ConnectorProvider.HUBSPOT: OAuthProvider(
         authorize_url="https://app.hubspot.com/oauth/authorize",
@@ -47,4 +60,6 @@ OAUTH_PROVIDERS: Dict[ConnectorProvider, OAuthProvider] = {
         client_id_setting="SALESFORCE_CLIENT_ID",
         client_secret_setting="SALESFORCE_CLIENT_SECRET",
     ),
+    ConnectorProvider.GOOGLE_DRIVE: _google("drive.readonly"),
+    ConnectorProvider.GMAIL: _google("gmail.readonly"),
 }

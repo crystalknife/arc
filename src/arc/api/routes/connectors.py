@@ -81,8 +81,12 @@ def _get_credential_service_or_503() -> ConnectorCredentialService:
 
 
 # Everybody can make a token for these; the others need ARC's own app at the provider.
-_ALWAYS_OFFERED = {ConnectorProvider.GITHUB, ConnectorProvider.SLACK, ConnectorProvider.LINEAR}
-_TOKEN_ACCEPTED = _ALWAYS_OFFERED | {ConnectorProvider.HUBSPOT}
+_TOKEN_ACCEPTED = {
+    ConnectorProvider.GITHUB,
+    ConnectorProvider.SLACK,
+    ConnectorProvider.LINEAR,
+    ConnectorProvider.HUBSPOT,
+}
 
 
 def _get_sign_in_service_or_503() -> ConnectorSignInService:
@@ -221,7 +225,7 @@ async def list_providers(
     for provider in ConnectorProvider:
         app = oauth_app(provider)
         if provider not in connector_sync_service.registry.providers() or not (
-            app or provider in _ALWAYS_OFFERED
+            app or provider in _TOKEN_ACCEPTED
         ):
             continue
         items.append(

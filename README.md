@@ -134,7 +134,7 @@ ARC is planned as one product of thirteen modules. The status describes the code
 |---:|---|---|---|---|
 | 1 | Multi-tenant platform | Partial | Tenants, memberships, isolation in every query and again in Postgres, usage per tenant | Billing |
 | 2 | Enterprise SSO | Partial | Google sign-in, sessions, five roles stored per tenant | SAML, generic OIDC, SCIM |
-| 3 | Connector pack | Partial | GitHub, Slack and Linear read sync; posting to Slack. HubSpot and Salesforce read sync and ticket creation, not yet run against live accounts | Google Workspace; scheduled sync |
+| 3 | Connector pack | Partial | GitHub, Slack, Linear, HubSpot, Salesforce, Google Drive and Gmail ([details](docs/capabilities/CONNECTORS.md)): sign-in or token, scheduled sync that follows changes and removals; posting to Slack and creating tickets after approval | Tests against live HubSpot, Salesforce and Google accounts |
 | 4 | Secure RAG | Partial | PDF, Word and text ingestion, hybrid search, citations, tenant filter | Permissions per document, audit log of questions |
 | 5 | Customer health dashboard | Early | Usage summary, component health | Adoption, SLA targets, alerts |
 | 6 | Webhook engine | Partial | Signatures, idempotency, retries, dead letters | Payload reaches the skill, outbound webhooks |
@@ -203,6 +203,7 @@ scripts/              Measurement scripts
 | What gets built next | [`docs/ROADMAP.md`](docs/ROADMAP.md) |
 | Architecture, AI boundaries and known limits | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
 | Asking questions, skills, agent tools, approvals | [`ASK_ARC.md`](docs/capabilities/ASK_ARC.md), [`SKILLS.md`](docs/capabilities/SKILLS.md), [`AGENT_TOOLS.md`](docs/capabilities/AGENT_TOOLS.md), [`APPROVALS.md`](docs/capabilities/APPROVALS.md) |
+| Connecting Slack, HubSpot, Salesforce, Google and others | [`CONNECTORS.md`](docs/capabilities/CONNECTORS.md) |
 | Measurements | [`PII_SPACY_MODEL.md`](docs/evaluation/PII_SPACY_MODEL.md), [`RELEVANCE_FLOOR.md`](docs/evaluation/RELEVANCE_FLOOR.md) |
 | Decision records | [`docs/decisions/`](docs/decisions/README.md) |
 | Security policy | [`SECURITY.md`](SECURITY.md) |

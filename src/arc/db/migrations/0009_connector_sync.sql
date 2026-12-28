@@ -4,6 +4,7 @@ ALTER TABLE connector_configs
     ADD COLUMN sync_cursor TEXT,
     -- Set while everything is read from the beginning; what was not seen since then is gone at the source.
     ADD COLUMN read_started_at TIMESTAMPTZ,
+    ADD COLUMN last_full_read_at TIMESTAMPTZ,
     ADD COLUMN sync_minutes INTEGER NOT NULL DEFAULT 60 CHECK (sync_minutes IN (0, 15, 60, 1440)),
     ADD COLUMN next_sync_at TIMESTAMPTZ NOT NULL DEFAULT now() + INTERVAL '1 hour',
     ADD COLUMN failed_syncs INTEGER NOT NULL DEFAULT 0,

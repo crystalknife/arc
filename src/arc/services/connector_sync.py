@@ -10,7 +10,8 @@
   its id. shortcut: a full read per retry, keep the cursor of the failed page if sources get large.
 - If nothing on a page can be stored, the fault is probably ours (embeddings down), so the page is
   tried again. The last attempt notes its records and moves past it, so it blocks nothing for ever.
-- After a read from the beginning, a record that was not met is gone at the source.
+- After a read from the beginning, a record that was not met is gone at the source. That read
+  happens once a week, because not every provider reports what was deleted.
 
 Failures carry a category and never provider text, content or a token.
 """
@@ -57,6 +58,8 @@ logger = logging.getLogger("arc.connector_sync")
 
 
 PAGES_PER_JOB = 10
+# Slack, GitHub and Linear do not report everything that was deleted or moved.
+FULL_READ_EVERY = timedelta(days=7)
 # A provider's word on when to come back is taken within these bounds.
 _MAX_WAIT = timedelta(days=1)
 
@@ -221,8 +224,11 @@ class ConnectorSyncService:
 
         cursor = config.sync_cursor
         from_beginning = config.read_started_at is not None
+        last_full = config.last_full_read_at
         if not from_beginning and (
-            cursor is None or await self.sync_repo.retry_due(context.tenant_id, config.id)
+            cursor is None
+            or (last_full is not None and datetime.now(timezone.utc) - last_full > FULL_READ_EVERY)
+            or await self.sync_repo.retry_due(context.tenant_id, config.id)
         ):
             await self.connector_repo.start_over(config.id, context.tenant_id)
             cursor, from_beginning = None, True

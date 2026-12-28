@@ -17,7 +17,7 @@ from arc.repositories import DEFAULT_LIST_LIMIT
 
 _COLUMNS = (
     "id, tenant_id, provider, name, target, status, created_at, updated_at, sync_cursor, "
-    "read_started_at, sync_minutes, next_sync_at, failed_syncs, stopped_reason"
+    "read_started_at, last_full_read_at, sync_minutes, next_sync_at, failed_syncs, stopped_reason"
 )
 
 
@@ -207,6 +207,8 @@ class PostgreSQLConnectorRepository:
         await self._update(
             connector_id,
             tenant_id,
+            "last_full_read_at = CASE WHEN read_started_at IS NULL "
+            "THEN last_full_read_at ELSE now() END, "
             "read_started_at = NULL, failed_syncs = 0, stopped_reason = NULL, "
             "next_sync_at = now() + sync_minutes * INTERVAL '1 minute'",
         )

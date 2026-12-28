@@ -815,7 +815,7 @@ class TestConnectorLifecycle:
             return call("GET", "/connectors").json()["items"][0]
 
         providers = {p["provider"]: p for p in call("GET", "/connectors/providers").json()["items"]}
-        assert set(providers) == {"github", "slack", "linear"}
+        assert set(providers) == {"github", "slack", "linear", "hubspot"}
         assert providers["github"] == {
             "provider": "github",
             "sign_in": False,

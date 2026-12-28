@@ -67,6 +67,8 @@ ALL_PROVIDERS = {
     ConnectorProvider.LINEAR,
     ConnectorProvider.HUBSPOT,
     ConnectorProvider.SALESFORCE,
+    ConnectorProvider.GOOGLE_DRIVE,
+    ConnectorProvider.GMAIL,
 }
 
 

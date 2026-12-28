@@ -1,9 +1,8 @@
 """Static provider registry following the AI Tools ToolRegistry pattern.
 
-The registry is built once from the code-defined catalog (GitHub, Slack,
-Linear per ADR-002) and exposes only read operations. There is no
-registration or mutation API: a provider is usable if and only if it is
-part of this static catalog.
+The registry is built once from the code-defined catalog and exposes
+only read operations. There is no registration or mutation API: a
+provider is usable if and only if it is part of this static catalog.
 """
 
 from typing import Dict, FrozenSet, Mapping, Optional
@@ -16,7 +15,13 @@ from arc.services.connector_providers.fake import (
     FakeSlackProvider,
 )
 from arc.services.connector_providers.fake_crm import FakeHubSpotProvider, FakeSalesforceProvider
+from arc.services.connector_providers.fake_google import (
+    FakeGmailProvider,
+    FakeGoogleDriveProvider,
+)
 from arc.services.connector_providers.github import GitHubProviderAdapter
+from arc.services.connector_providers.gmail import GmailProviderAdapter
+from arc.services.connector_providers.google_drive import GoogleDriveProviderAdapter
 from arc.services.connector_providers.hubspot import HubSpotProviderAdapter
 from arc.services.connector_providers.linear import LinearProviderAdapter
 from arc.services.connector_providers.salesforce import SalesforceProviderAdapter
@@ -55,6 +60,8 @@ def build_provider_registry(settings: ConnectorSettings) -> ProviderRegistry:
             ConnectorProvider.LINEAR: LinearProviderAdapter(),
             ConnectorProvider.HUBSPOT: HubSpotProviderAdapter(),
             ConnectorProvider.SALESFORCE: SalesforceProviderAdapter(),
+            ConnectorProvider.GOOGLE_DRIVE: GoogleDriveProviderAdapter(),
+            ConnectorProvider.GMAIL: GmailProviderAdapter(),
         }
     else:
         adapters = {
@@ -63,5 +70,7 @@ def build_provider_registry(settings: ConnectorSettings) -> ProviderRegistry:
             ConnectorProvider.LINEAR: FakeLinearProvider(),
             ConnectorProvider.HUBSPOT: FakeHubSpotProvider(),
             ConnectorProvider.SALESFORCE: FakeSalesforceProvider(),
+            ConnectorProvider.GOOGLE_DRIVE: FakeGoogleDriveProvider(),
+            ConnectorProvider.GMAIL: FakeGmailProvider(),
         }
     return ProviderRegistry(adapters)
