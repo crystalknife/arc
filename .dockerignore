@@ -4,12 +4,14 @@
 !src
 !tests
 !scripts
+!demo/knowledge/*.md
 !.env.example
 !.test_durations
 !frontend
 !deploy/Caddyfile
 frontend/node_modules
 frontend/dist
+frontend/dist-demo
 frontend/e2e
 frontend/test-results
 frontend/playwright-report

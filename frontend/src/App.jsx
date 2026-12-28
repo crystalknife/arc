@@ -6,6 +6,7 @@ import { PERMISSIONS } from './auth/permissions.js'
 import { useAuth } from './auth/useAuth.js'
 import { useCapabilities } from './auth/capabilities.js'
 import { AppShell } from './components/shell/AppShell.jsx'
+import * as demo from 'demo-mode/ui'
 import { LoginPage } from './pages/login/LoginPage.jsx'
 import { WorkspaceDispatch } from './pages/workspace/WorkspaceDispatch.jsx'
 import { ProfilePage } from './pages/profile/ProfilePage.jsx'
@@ -23,7 +24,10 @@ import { AskArcPage } from './pages/tenant/AskArcPage.jsx'
 import { CompanyBrainPage } from './pages/brain/CompanyBrainPage.jsx'
 import { NewKnowledgePage } from './pages/brain/NewKnowledgePage.jsx'
 import { KnowledgeDetailPage } from './pages/brain/KnowledgeDetailPage.jsx'
-import { SkillsPage } from './pages/skills/SkillsPage.jsx'
+import { SkillsListPage } from './pages/skills/SkillsListPage.jsx'
+import { SkillPage } from './pages/skills/SkillPage.jsx'
+import { DraftEditorPage } from './pages/skills/DraftEditorPage.jsx'
+import { RunPage } from './pages/skills/RunPage.jsx'
 import { PlatformDashboardPage } from './pages/platform/PlatformDashboardPage.jsx'
 import { PlatformTenantsPage } from './pages/platform/PlatformTenantsPage.jsx'
 import { PlatformTenantDetailPage } from './pages/platform/PlatformTenantDetailPage.jsx'
@@ -98,11 +102,14 @@ function Protected() {
   )
 }
 
+const SignInPage = demo.StartPage ?? LoginPage
+const AskPage = demo.AskPage ?? AskArcPage
+
 export default function App() {
   return (
     <Routes>
       <Route path="/" element={<RootRedirect />} />
-      <Route path="/login" element={<LoginPage />} />
+      <Route path="/login" element={<SignInPage />} />
       <Route path="/session" element={<Navigate to="/login" replace />} />
 
       <Route element={<Protected />}>
@@ -132,7 +139,7 @@ export default function App() {
             <Route element={<RequirePermission permission={PERMISSIONS.KNOWLEDGE_READ} />}>
               {/* POST ~/intelligence/query requires KNOWLEDGE_READ, not
                   AGENT_EXECUTE — Ask Arc is gated on what it actually calls. */}
-              <Route path="ask" element={<AskArcPage />} />
+              <Route path="ask" element={<AskPage />} />
               <Route path="knowledge" element={<CompanyBrainPage />} />
               <Route path="knowledge/:documentId" element={<KnowledgeDetailPage />} />
             </Route>
@@ -152,13 +159,20 @@ export default function App() {
             </Route>
 
             <Route element={<RequirePermission permission={PERMISSIONS.SKILL_READ} />}>
-              <Route path="skills" element={<SkillsPage view="list" />} />
-              <Route path="skills/:skillId" element={<SkillsPage view="detail" />} />
+              <Route path="skills" element={<SkillsListPage />} />
+              <Route path="skills/:skillId" element={<SkillPage />} />
             </Route>
 
             <Route element={<RequirePermission permission={PERMISSIONS.SKILL_CREATE} />}>
-              <Route path="skills/new" element={<SkillsPage view="new" />} />
+              <Route path="skills/new" element={<DraftEditorPage />} />
             </Route>
+
+            <Route element={<RequirePermission permission={PERMISSIONS.SKILL_UPDATE} />}>
+              <Route path="skills/:skillId/edit" element={<DraftEditorPage />} />
+            </Route>
+
+            {/* Not gated: the server shows people without skill:read only their own runs. */}
+            <Route path="runs/:runId" element={<RunPage />} />
 
             <Route element={<RequirePermission permission={PERMISSIONS.AGENT_EXECUTE} />}>
               <Route path="agents" element={<AgentRunsPage />} />
