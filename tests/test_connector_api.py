@@ -785,3 +785,96 @@ class TestRotateCredentialMaxLength:
             fake.rotate_credential.assert_not_awaited()
         finally:
             app.dependency_overrides.pop(_get_credential_service_or_503, None)
+
+
+class TestConnectorLifecycle:
+    """Connect with a token, sync, change the schedule, delete."""
+
+    def _start(self, client, seeded, make_token, authorization_override, role):
+        tenant, user, _ = seeded
+        authorization_override({user.id: role})
+        headers = {"Authorization": f"Bearer {make_token(user.id)}"}
+
+        def call(method, path, json=None):
+            return client.request(method, f"/tenants/{tenant.id}{path}", headers=headers, json=json)
+
+        return call
+
+    async def test_from_connecting_to_deleting(
+        self, client, seeded, make_token, authorization_override
+    ):
+        call = self._start(
+            client,
+            seeded,
+            make_token,
+            authorization_override,
+            ApplicationRole.COMPANY_ADMINISTRATOR,
+        )
+
+        def connector():
+            return call("GET", "/connectors").json()["items"][0]
+
+        providers = {p["provider"]: p for p in call("GET", "/connectors/providers").json()["items"]}
+        assert set(providers) == {"github", "slack", "linear", "hubspot"}
+        assert providers["github"] == {
+            "provider": "github",
+            "sign_in": False,
+            "sign_in_to_act": False,
+            "paste_token": True,
+            "read": "none",
+            "act": "none",
+        }
+
+        # Without access the first sync stops, and says what to do.
+        path = f"/connectors/{call('POST', '/connectors', _connector_payload()).json()['id']}"
+        run_jobs(client)
+        sync = connector()["sync"]
+        assert sync["stopped"] is True and sync["next_at"] is None
+        assert sync["last_error"] == "This provider is not connected yet."
+
+        # A token starts it again by itself.
+        call("POST", "/connectors/credentials/github", {"credential": "pasted-token"})
+        items = call("GET", "/connectors/providers").json()["items"]
+        assert next(p["read"] for p in items if p["provider"] == "github") == "connected"
+        assert connector()["sync"]["stopped"] is False
+        assert call("POST", f"{path}/sync").status_code == 202
+        run_jobs(client)
+        sync = connector()["sync"]
+        assert sync["last_success_at"] and sync["last_error"] is None and sync["next_at"]
+        assert call("GET", "/knowledge").json()["total"] == 3
+
+        assert call("PATCH", path, {"sync_minutes": 7}).status_code == 422
+        assert call("PATCH", path, {"sync_minutes": 0}).status_code == 200
+        assert connector()["sync"]["next_at"] is None
+
+        assert call("DELETE", path).status_code == 202
+        assert (connector()["status"], connector()["sync"]["removing"]) == ("inactive", True)
+        run_jobs(client)
+        assert call("GET", "/connectors").json()["items"] == []
+        assert call("GET", "/knowledge").json()["total"] == 0
+        assert call("DELETE", path).status_code == 404
+
+    async def test_documents_can_stay(self, client, seeded, make_token, authorization_override):
+        call = self._start(
+            client,
+            seeded,
+            make_token,
+            authorization_override,
+            ApplicationRole.COMPANY_ADMINISTRATOR,
+        )
+        call("POST", "/connectors/credentials/github", {"credential": "pasted-token"})
+        path = f"/connectors/{call('POST', '/connectors', _connector_payload()).json()['id']}"
+        run_jobs(client)
+        call("DELETE", f"{path}?keep_documents=true")
+        run_jobs(client)
+        assert call("GET", "/knowledge").json()["total"] == 3
+
+    async def test_operations_can_sync_but_not_change(
+        self, client, seeded, make_token, authorization_override
+    ):
+        call = self._start(
+            client, seeded, make_token, authorization_override, ApplicationRole.OPERATIONS_USER
+        )
+        assert call("GET", "/connectors/providers").status_code == 200
+        assert call("PATCH", "/connectors/x", {"sync_minutes": 0}).status_code == 403
+        assert call("DELETE", "/connectors/x").status_code == 403

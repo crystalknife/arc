@@ -1,8 +1,11 @@
 """What each kind of job does, and the plain reason shown when it fails."""
 
+from datetime import datetime, timedelta, timezone
+
 from starlette.concurrency import run_in_threadpool
 
 from arc.db.connection import NotFoundError
+from arc.db.scope import tenant_scope
 from arc.domain.models import Job, KnowledgeSource, TenantContext
 from arc.security.authorization import (
     CONNECTOR_SYNC,
@@ -32,6 +35,8 @@ from arc.services.skill_extraction import (
 )
 
 CONNECTOR_SYNC_JOB = "connector.sync"
+CONNECTOR_DELETE_JOB = "connector.delete"
+CONNECTOR_SCHEDULE_JOB = "connectors.schedule"
 UPLOAD_JOB = "knowledge.upload"
 APPROVAL_SWEEP_JOB = "approvals.expire"
 WEBHOOK_SWEEP_JOB = "webhooks.retry"
@@ -46,19 +51,26 @@ MAX_WAITING_UPLOADS = 25
 _PERMANENT_SYNC_ERRORS = {
     "auth_failed",
     "capability_disabled",
+    "connector_off",
     "invalid_record",
     "invalid_target",
     "missing_credential",
+    "reconnect_needed",
     "unsupported_provider",
 }
+# After some pages were read, these only mean: go on later.
+_PAUSES = {"rate_limited", "ai_limit_reached"}
+_DEFAULT_PAUSE = timedelta(minutes=1)
 
 ERROR_MESSAGES = {
     "ai_failed": "The AI model could not be reached.",
     "ai_limit_reached": "The AI usage limit is used up. This continues when it resets.",
     "ai_not_configured": "Reading skills from documents needs a real AI model.",
-    "auth_failed": "The provider rejected the credential.",
+    "auth_failed": "The provider rejected the access. Connect again or paste a new token.",
     "capability_disabled": "Connector sync is turned off for this company.",
+    "connector_off": "This connector is being removed.",
     "connector_not_found": "The connector no longer exists.",
+    "cursor_expired": "The provider lost its place while ARC was reading. ARC starts over.",
     "credential_resolution_failed": "The credential could not be read.",
     "document_not_found": "One of the documents no longer exists.",
     "document_too_long": "The document is too long to read. Split it into smaller ones.",
@@ -68,11 +80,14 @@ ERROR_MESSAGES = {
     "invalid_input": "The document details are not valid.",
     "invalid_provider_response": "The provider sent an unexpected reply.",
     "invalid_record": "A record from the provider could not be stored.",
-    "invalid_target": "The connector target is not valid.",
-    "missing_credential": "No credential is configured for this connector.",
+    "invalid_target": (
+        "ARC cannot open this source. Check its name, and that the connected account may see it."
+    ),
+    "missing_credential": "This provider is not connected yet.",
     "not_permitted": "The person who asked no longer has permission.",
     "pii_guard_failed": "Personal information could not be removed, so nothing was stored.",
-    "rate_limited": "The provider is rate limiting requests.",
+    "rate_limited": "The provider asked ARC to slow down. It continues by itself.",
+    "reconnect_needed": "The provider ended the access. Connect again.",
     "transport_error": "The provider could not be reached.",
     "unreadable_file": "The file could not be read.",
     "unsupported_format": "This file type cannot be read.",
@@ -100,17 +115,99 @@ async def _member_context(tenant_contexts, job: Job, permission: Permission) -> 
     return context
 
 
-def connector_sync_handler(tenant_contexts, sync_service):
+async def _company_context(tenant_contexts, job: Job) -> TenantContext:
+    try:
+        return await tenant_contexts.company_context(job.tenant_id)
+    except (NotFoundError, TenantSuspendedError):
+        raise DoNotRetry("not_permitted")
+
+
+def connector_job_key(kind: str, connector_id: str) -> str:
+    return f"{kind}:{connector_id}"
+
+
+def connector_sync_handler(tenant_contexts, sync_service, jobs):
+    """Reads new content. A person who asked must still be allowed to when it runs.
+
+    The schedule asks for the company instead: an administrator chose it for the company, and it
+    must go on when that person leaves. Such a job has nobody in ``created_by``.
+    """
+
+    async def go_on(job: Job, run_at: datetime | None = None) -> None:
+        await jobs.enqueue(
+            CONNECTOR_SYNC_JOB,
+            tenant_id=job.tenant_id,
+            payload=job.payload,
+            created_by=job.created_by,
+            unique_key=connector_job_key(CONNECTOR_SYNC_JOB, job.payload["connector_id"]),
+            run_at=run_at,
+        )
+
     async def handle(job: Job) -> dict:
-        context = await _member_context(tenant_contexts, job, CONNECTOR_SYNC)
+        if job.created_by is None:
+            context = await _company_context(tenant_contexts, job)
+        else:
+            context = await _member_context(tenant_contexts, job, CONNECTOR_SYNC)
+        connector_id = job.payload["connector_id"]
+        last_attempt = job.attempts >= job.max_attempts
         try:
-            result = await sync_service.sync(context, job.payload["connector_id"])
+            async with sync_service.sync_repo.only_one(connector_id):
+                try:
+                    result = await sync_service.sync(context, connector_id, last_attempt)
+                except ConnectorSyncError as exc:
+                    if exc.progressed and exc.error_kind in _PAUSES:
+                        await go_on(
+                            job, exc.retry_at or datetime.now(timezone.utc) + _DEFAULT_PAUSE
+                        )
+                        return {"continues": True}
+                    permanent = exc.error_kind in _PERMANENT_SYNC_ERRORS
+                    if permanent or last_attempt:
+                        await sync_service.gave_up(context, connector_id, exc.error_kind)
+                    if permanent:
+                        raise DoNotRetry(exc.error_kind)
+                    raise JobError(exc.error_kind, retry_at=exc.retry_at)
         except NotFoundError:
             raise DoNotRetry("connector_not_found")
-        except ConnectorSyncError as exc:
-            failure = DoNotRetry if exc.error_kind in _PERMANENT_SYNC_ERRORS else JobError
-            raise failure(exc.error_kind)
+        if result.more:
+            await go_on(job)
         return {"items_fetched": result.items_fetched}
+
+    return handle
+
+
+def connector_delete_handler(tenant_contexts, sync_service):
+    """Runs for the company: the person was allowed to delete it when they asked."""
+
+    async def handle(job: Job) -> None:
+        context = await _company_context(tenant_contexts, job)
+        connector_id = job.payload["connector_id"]
+        async with sync_service.sync_repo.only_one(connector_id):
+            try:
+                await sync_service.remove_connector(
+                    context, connector_id, job.payload["keep_documents"]
+                )
+            except NotFoundError:
+                pass  # an earlier attempt finished
+
+    return handle
+
+
+def connector_schedule_handler(connector_repo, jobs):
+    """Queue a sync for every connector whose time has come."""
+
+    async def handle(job: Job) -> None:
+        for tenant_id, connector_id in await connector_repo.due():
+            with tenant_scope(tenant_id):
+                await jobs.enqueue(
+                    CONNECTOR_SYNC_JOB,
+                    tenant_id=tenant_id,
+                    payload={"connector_id": connector_id},
+                    unique_key=connector_job_key(CONNECTOR_SYNC_JOB, connector_id),
+                )
+                try:
+                    await connector_repo.postpone(connector_id, tenant_id)
+                except NotFoundError:
+                    pass  # deleted meanwhile: its job will find nothing
 
     return handle
 

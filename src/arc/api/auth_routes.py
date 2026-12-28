@@ -3,6 +3,7 @@
 Endpoints:
 - GET /auth/google — Redirect to Google OAuth2 authorization
 - GET /auth/callback — Handle Google OAuth2 callback
+- GET /auth/connectors/callback — Handle the way back from a connector's provider
 - GET /auth/workspaces — Return only authorized workspaces for the session user
 - POST /auth/logout — Invalidate session and clear cookie
 
@@ -24,16 +25,19 @@ import logging
 import os
 import secrets
 from typing import Any, Dict, Optional
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 
+from arc.api.context import app_context
 from arc.api.schemas import AUTHENTICATION_ONLY_ERROR_RESPONSES
 from arc.db.connection import ArcDatabase
 from arc.db.scope import platform_scope
 from arc.domain.models import User
 from arc.security.google import GoogleAuthError, GoogleOIDCService
 from arc.security.session import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, SessionService
+from arc.services.connector_oauth import SignInError
 
 logger = logging.getLogger(__name__)
 
@@ -357,6 +361,49 @@ async def google_callback(
             path="/",
         )
         return resp
+
+
+@auth_router.get("/auth/connectors/callback")
+async def connector_callback(
+    request: Request,
+    code: Optional[str] = Query(None),
+    state: Optional[str] = Query(None),
+    error: Optional[str] = Query(None),
+) -> RedirectResponse:
+    """Finish a sign-in at a connector's provider and return to the connectors page.
+
+    Public, because the provider sends the browser here. ``state`` decides the company, and the
+    session that started it must come back. Whatever happens, the page gets only a fixed code.
+    """
+    tenant_id, result = None, {}
+    try:
+        service = app_context.connector_sign_in_service
+    except KeyError:
+        service = None
+    try:
+        if service is None or not state:
+            raise SignInError("expired")
+        user = await _get_current_user(request)
+        tenant_id, provider, scope = await service.finish(
+            state,
+            code,
+            denied=error is not None,
+            user_id=user.id if user else None,
+            session_id=request.cookies.get(SESSION_COOKIE_NAME),
+        )
+        result = {"connect": "done", "provider": provider.value, "scope": scope.value}
+    except SignInError as exc:
+        tenant_id, result = exc.tenant_id, {"connect": exc.reason}
+    except Exception as exc:
+        # Type only: the message could quote the provider or a token.
+        logger.error("connector_sign_in_error error=%s", type(exc).__name__)
+        tenant_id, result = None, {"connect": "failed"}
+    area = f"/app/t/{quote(tenant_id, safe='')}" if tenant_id else "/app"
+    return RedirectResponse(
+        url=f"{_frontend_url()}{area}/connectors?{urlencode(result)}",
+        status_code=status.HTTP_302_FOUND,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @auth_router.get("/auth/workspaces", responses=AUTHENTICATION_ONLY_ERROR_RESPONSES)

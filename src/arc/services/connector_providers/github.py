@@ -6,7 +6,10 @@ never selects a network destination. Responses are validated into typed
 records; unexpected shapes fail closed.
 """
 
+import json
 import re
+import time
+from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -21,7 +24,10 @@ from arc.services.connector_providers.base import (
     ProviderResponseError,
     ProviderTransportError,
     ProviderValidationError,
+    decode_cursor,
+    earlier,
     parse_provider_json,
+    retry_after_seconds,
 )
 from arc.services.connector_providers.targets import assert_approved_provider_url
 
@@ -30,6 +36,8 @@ GITHUB_ISSUES_URL = "https://api.github.com/repos/{target}/issues"
 _GITHUB_TARGET_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 _DEFAULT_TIMEOUT = httpx.Timeout(10.0)
+
+_OVERLAP = timedelta(minutes=5)
 
 
 def validate_github_target(target: str) -> str:
@@ -56,19 +64,49 @@ class GitHubProviderAdapter:
         self,
         credential: ProviderCredential,
         target: str,
-        limit: int = 25,
+        cursor: Optional[str] = None,
+        limit: int = 100,
     ) -> ProviderFetchResult:
+        """Read issues in the order they changed, each page starting where the last one ended.
+
+        shortcut: GitHub does not list deleted or transferred issues, so they stay in ARC until
+        everything is read again. Use its webhooks if that is not enough.
+        """
         validate_github_target(target)
+        position = decode_cursor(cursor, "since")
+        since, page = position.get("since"), position.get("page", 1)
+        limit = max(1, min(int(limit), 100))
         url = GITHUB_ISSUES_URL.format(target=target)
         headers = {
             "Authorization": f"Bearer {credential.token}",
             "Accept": "application/vnd.github+json",
         }
-        params: Dict[str, Any] = {"state": "all", "per_page": max(1, min(int(limit), 100))}
+        params: Dict[str, Any] = {
+            "state": "all",
+            "sort": "updated",
+            "direction": "asc",
+            "per_page": limit,
+            "page": page,
+        }
+        if since:
+            params["since"] = since
         response = await self._request("GET", url, headers=headers, params=params)
+        records = _parse_github_issues(parse_provider_json(response), target)
+        if not records:
+            after = {"since": since} if since else None
+        elif records[-1].external_updated_at is None:
+            after = None
+        elif len(records) < limit:
+            after = {"since": earlier(records[-1].external_updated_at, _OVERLAP)}
+        else:
+            # Not by page number: an issue that changes meanwhile would shift the pages.
+            last = records[-1].external_updated_at
+            after = {"since": last, "page": page + 1 if last == since else 1}
         return ProviderFetchResult(
             provider=self.provider,
-            records=_parse_github_issues(parse_provider_json(response), target),
+            records=records,
+            cursor=json.dumps(after) if after else None,
+            has_more=after is not None and len(records) >= limit,
         )
 
     async def _request(self, method: str, url: str, **kwargs):
@@ -88,15 +126,32 @@ class GitHubProviderAdapter:
             if owns_client:
                 await client.aclose()
 
+        if response.status_code == 429 or (
+            response.status_code == 403
+            and (
+                "retry-after" in response.headers
+                or response.headers.get("x-ratelimit-remaining") == "0"
+            )
+        ):
+            raise ProviderRateLimitError("GitHub rate limit exceeded", _wait_seconds(response))
         if response.status_code in (401, 403):
             raise ProviderAuthError("GitHub authentication failed")
-        if response.status_code == 429:
-            raise ProviderRateLimitError("GitHub rate limit exceeded")
+        if response.status_code in (301, 404, 410):
+            # Renamed, unknown or without issues. GitHub also hides what the token may not see.
+            raise ProviderValidationError("GitHub does not show this repository")
         if response.status_code >= 500:
             raise ProviderTransportError("GitHub service unavailable")
         if response.status_code != 200:
             raise ProviderTransportError(f"GitHub returned status {response.status_code}")
         return response
+
+
+def _wait_seconds(response: httpx.Response) -> Optional[float]:
+    wait = retry_after_seconds(response)
+    reset = response.headers.get("x-ratelimit-reset", "")
+    if wait is None and reset.isdigit():
+        wait = max(0.0, int(reset) - time.time())
+    return wait
 
 
 def _parse_github_issues(payload: Any, container: str) -> List[ProviderRecord]:

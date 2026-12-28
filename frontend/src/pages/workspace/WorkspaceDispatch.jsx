@@ -1,4 +1,4 @@
-import { Navigate } from 'react-router-dom'
+import { Navigate, useLocation } from 'react-router-dom'
 import { Building2, ShieldCheck } from 'lucide-react'
 import { useCapabilities } from '../../auth/capabilities.js'
 import { errorMessage } from '../../api/errors.js'
@@ -18,8 +18,12 @@ import { ErrorState } from '../../components/ui/ErrorState.jsx'
  *
  * This is UX routing only. The backend validates membership and
  * permissions on every request.
+ *
+ * `to` opens one page of the workspace: a provider's sign-in that ARC no longer
+ * knows comes back without a company, and its message is in the address.
  */
-export function WorkspaceDispatch() {
+export function WorkspaceDispatch({ to }) {
+  const { search } = useLocation()
   const { me, isPlatformAdministrator } = useCapabilities()
 
   if (me.isPending) {
@@ -50,7 +54,8 @@ export function WorkspaceDispatch() {
 
   // The workspace index picks the landing page for the role held there.
   if (first?.tenant_id) {
-    return <Navigate to={`/app/t/${encodeURIComponent(first.tenant_id)}`} replace />
+    const home = `/app/t/${encodeURIComponent(first.tenant_id)}`
+    return <Navigate to={to ? `${home}/${to}${search}` : home} replace />
   }
 
   return (

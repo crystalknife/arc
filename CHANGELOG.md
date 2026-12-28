@@ -22,6 +22,13 @@ ARC moves from a team project to a single maintainer.
 - A public demo build of the web app: recorded from a running ARC, read-only, hosted as static files.
 - A front page for the public site: a scroll-driven refund procedure, safety rules to try, and the module status read from
   the README.
+- Connectors sync on a schedule and read only what changed. A record deleted at the source leaves ARC too, a rate limit or a
+  lost connection is handled, and deleting a connector removes what only it brought in.
+- **Connect** signs in at a provider instead of pasting a token, and ARC renews the access by itself.
+- HubSpot (tickets, deals, companies, notes) and Salesforce (cases, accounts, opportunities, Knowledge articles) connectors,
+  and a `create_ticket` tool that needs approval. They have not been run against live accounts.
+- Google Drive and Gmail connectors read one folder or shared drive, and the conversations under one mail label, and follow
+  changes and removals. They need their own Google app, and have not been run against live accounts yet.
 - Skills are typed data that ARC runs itself: inputs, checks, decisions, approvals, tool calls, outputs and final conditions.
   Before, a caller had to send the tool calls and vouch for the preconditions.
 - Five demo skills with their source documents in a development start, and an evaluation of what they decide.

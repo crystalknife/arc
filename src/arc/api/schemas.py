@@ -304,6 +304,13 @@ class ConnectorCreateRequest(BaseModel):
     target: str = ""
 
 
+class ConnectorScheduleRequest(BaseModel):
+    """Body of ``PATCH /tenants/{tenant_id}/connectors/{connector_id}``."""
+
+    #: Minutes between syncs: every 15 minutes, hourly, daily, or 0 for off.
+    sync_minutes: Literal[0, 15, 60, 1440]
+
+
 class ApprovalDecisionRequest(BaseModel):
     """Body of ``POST /tenants/{tenant_id}/approvals/{approval_id}/decisions``."""
 
@@ -344,6 +351,7 @@ __all__ = [
     "KnowledgeUpdateRequest",
     "IntelligenceQueryRequest",
     "ConnectorCreateRequest",
+    "ConnectorScheduleRequest",
     "ApprovalDecisionRequest",
     "ToolExecuteRequest",
     "AUTHENTICATED_ERROR_RESPONSES",

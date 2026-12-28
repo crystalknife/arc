@@ -5,6 +5,7 @@ from fastapi import (
     Depends,
     HTTPException,
     Query,
+    Request,
     status,
 )
 
@@ -14,6 +15,7 @@ from arc.api.routes.common import _require_path_tenant_matches_context
 from arc.api.schemas import (
     AUTHENTICATED_ERROR_RESPONSES,
     ConnectorCreateRequest,
+    ConnectorScheduleRequest,
 )
 from arc.db.connection import DuplicateKeyError, NotFoundError
 from arc.domain.models import (
@@ -30,13 +32,20 @@ from arc.security.authorization import (
 from arc.security.dependencies import (
     require_tenant_permission,
 )
+from arc.security.session import SESSION_COOKIE_NAME
 from arc.services.connector_credentials import (
     ConnectorCredentialError,
     ConnectorCredentialService,
 )
+from arc.services.connector_oauth import ConnectorSignInService, SignInError, oauth_app
 from arc.services.connector_sync import ConnectorSyncError, ConnectorSyncService
 from arc.services.connectors import ConnectorService
-from arc.services.job_handlers import CONNECTOR_SYNC_JOB, error_message
+from arc.services.job_handlers import (
+    CONNECTOR_DELETE_JOB,
+    CONNECTOR_SYNC_JOB,
+    connector_job_key,
+    error_message,
+)
 from arc.services.jobs import JobService
 
 router = APIRouter()
@@ -71,6 +80,30 @@ def _get_credential_service_or_503() -> ConnectorCredentialService:
     return service
 
 
+# Everybody can make a token for these; the others need ARC's own app at the provider.
+_TOKEN_ACCEPTED = {
+    ConnectorProvider.GITHUB,
+    ConnectorProvider.SLACK,
+    ConnectorProvider.LINEAR,
+    ConnectorProvider.HUBSPOT,
+}
+
+
+def _get_sign_in_service_or_503() -> ConnectorSignInService:
+    _get_credential_service_or_503()
+    return app_context.connector_sign_in_service
+
+
+async def _queue_sync(jobs: JobService, context: TenantContext, connector_id: str):
+    return await jobs.enqueue(
+        CONNECTOR_SYNC_JOB,
+        tenant_id=context.tenant_id,
+        payload={"connector_id": connector_id},
+        created_by=context.user_id,
+        unique_key=connector_job_key(CONNECTOR_SYNC_JOB, connector_id),
+    )
+
+
 def _connector_payload(config) -> Dict[str, Any]:
     """Serialize a ConnectorConfig without exposing any credential material."""
     return {
@@ -85,9 +118,18 @@ def _connector_payload(config) -> Dict[str, Any]:
     }
 
 
-def _sync_payload(sync: dict) -> Dict[str, Any]:
+def _sync_payload(config, sync: dict) -> Dict[str, Any]:
     last_success = sync["last_success_at"]
+    next_sync = sync["queued_for"]
+    if next_sync is None and config.sync_minutes and not config.stopped_reason:
+        next_sync = config.next_sync_at
     return {
+        "minutes": config.sync_minutes,
+        "next_at": next_sync.isoformat() if next_sync else None,
+        # The schedule waits until somebody connects the provider again.
+        "stopped": config.stopped_reason is not None,
+        "failed_records": sync["failed_records"],
+        "removing": sync["removing"],
         "running": sync["running"],
         "last_success_at": last_success.isoformat() if last_success else None,
         # Of the latest attempt only: a later success clears it.
@@ -122,7 +164,7 @@ async def list_connectors(
     )
     syncs = await connector_sync_service.status(context, [c.id for c in connectors])
     return paginate(
-        [{**_connector_payload(c), "sync": _sync_payload(syncs[c.id])} for c in connectors],
+        [{**_connector_payload(c), "sync": _sync_payload(c, syncs[c.id])} for c in connectors],
         total,
         params,
     )
@@ -134,8 +176,9 @@ async def create_connector(
     tenant_id: str,
     context: TenantContext = Depends(require_tenant_permission(CONNECTOR_CREATE)),
     connector_service: ConnectorService = Depends(lambda: app_context.connector_service),
+    jobs: JobService = Depends(lambda: app_context.job_service),
 ) -> Dict[str, Any]:
-    """Create a connector configuration for the trusted tenant.
+    """Create a connector configuration for the trusted tenant and start its first sync.
 
     Protected: requires a trusted X-10 tenant context and the
     ``connector:create`` permission. The provider must be one of the
@@ -154,7 +197,126 @@ async def create_connector(
             status_code=status.HTTP_409_CONFLICT,
             detail="Connector already exists",
         )
+    await _queue_sync(jobs, context, created.id)
     return _connector_payload(created)
+
+
+@router.get("/tenants/{tenant_id}/connectors/providers", responses=AUTHENTICATED_ERROR_RESPONSES)
+async def list_providers(
+    tenant_id: str,
+    context: TenantContext = Depends(require_tenant_permission(CONNECTOR_READ)),
+    connector_sync_service: ConnectorSyncService = Depends(
+        lambda: app_context.connector_sync_service
+    ),
+) -> Dict[str, Any]:
+    """What can be connected, how, and what is connected. Never a credential."""
+    _require_path_tenant_matches_context(tenant_id, context)
+    try:
+        states = await _get_credential_service_or_503().states(context)
+        storage = True
+    except HTTPException:
+        states, storage = {}, False
+
+    def state(provider: ConnectorProvider, scope: CredentialScope) -> str:
+        needs_reconnect = states.get((provider.value, scope.value))
+        return {None: "none", False: "connected", True: "reconnect"}[needs_reconnect]
+
+    items = []
+    for provider in ConnectorProvider:
+        app = oauth_app(provider)
+        if provider not in connector_sync_service.registry.providers() or not (
+            app or provider in _TOKEN_ACCEPTED
+        ):
+            continue
+        items.append(
+            {
+                "provider": provider.value,
+                "sign_in": storage and app is not None,
+                "sign_in_to_act": storage and app is not None and bool(app[0].act_scopes),
+                "paste_token": storage and provider in _TOKEN_ACCEPTED,
+                "read": state(provider, CredentialScope.READ),
+                "act": state(provider, CredentialScope.ACT),
+            }
+        )
+    return {"items": items}
+
+
+@router.post(
+    "/tenants/{tenant_id}/connectors/oauth/{provider}/start",
+    responses=AUTHENTICATED_ERROR_RESPONSES,
+)
+async def start_sign_in(
+    tenant_id: str,
+    provider: ConnectorProvider,
+    request: Request,
+    scope: CredentialScope = Query(default=CredentialScope.READ),
+    context: TenantContext = Depends(require_tenant_permission(CONNECTOR_MANAGE_CREDENTIALS)),
+    sign_in: ConnectorSignInService = Depends(_get_sign_in_service_or_503),
+) -> Dict[str, str]:
+    """The address at the provider where the person allows ARC to read, or to act."""
+    _require_path_tenant_matches_context(tenant_id, context)
+    session_id = request.cookies.get(SESSION_COOKIE_NAME)
+    if not session_id:
+        # The way back is recognised by the session, and a bearer token has none.
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Sign in to ARC in a browser first"
+        )
+    try:
+        return {"authorize_url": await sign_in.start(context, provider, scope, session_id)}
+    except SignInError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="ARC cannot sign in at this provider for this purpose",
+        )
+
+
+@router.patch(
+    "/tenants/{tenant_id}/connectors/{connector_id}", responses=AUTHENTICATED_ERROR_RESPONSES
+)
+async def schedule_connector(
+    tenant_id: str,
+    connector_id: str,
+    schedule: ConnectorScheduleRequest,
+    context: TenantContext = Depends(require_tenant_permission(CONNECTOR_CREATE)),
+    connector_service: ConnectorService = Depends(lambda: app_context.connector_service),
+) -> Dict[str, Any]:
+    """Change how often a connector syncs by itself."""
+    _require_path_tenant_matches_context(tenant_id, context)
+    try:
+        return _connector_payload(
+            await connector_service.set_schedule(context, connector_id, schedule.sync_minutes)
+        )
+    except NotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+
+
+@router.delete(
+    "/tenants/{tenant_id}/connectors/{connector_id}",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=AUTHENTICATED_ERROR_RESPONSES,
+)
+async def delete_connector(
+    tenant_id: str,
+    connector_id: str,
+    keep_documents: bool = Query(default=False),
+    context: TenantContext = Depends(require_tenant_permission(CONNECTOR_CREATE)),
+    connector_service: ConnectorService = Depends(lambda: app_context.connector_service),
+    jobs: JobService = Depends(lambda: app_context.job_service),
+) -> Dict[str, Any]:
+    """Switch a connector off now, and delete it and its documents in the background."""
+    _require_path_tenant_matches_context(tenant_id, context)
+    try:
+        await connector_service.switch_off(context, connector_id)
+    except NotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+    job = await jobs.enqueue(
+        CONNECTOR_DELETE_JOB,
+        tenant_id=context.tenant_id,
+        payload={"connector_id": connector_id, "keep_documents": keep_documents},
+        created_by=context.user_id,
+        unique_key=connector_job_key(CONNECTOR_DELETE_JOB, connector_id),
+    )
+    return {"job_id": job.id, "status": job.status}
 
 
 @router.post(
@@ -194,13 +356,9 @@ async def sync_connector(
             detail="Connector synchronization failed",
         )
 
-    job = await jobs.enqueue(
-        CONNECTOR_SYNC_JOB,
-        tenant_id=context.tenant_id,
-        payload={"connector_id": connector_id},
-        created_by=context.user_id,
-        unique_key=f"{CONNECTOR_SYNC_JOB}:{connector_id}",
-    )
+    job = await _queue_sync(jobs, context, connector_id)
+    # The one that waits may be waiting for a rate limit.
+    await jobs.hurry(context.tenant_id, connector_job_key(CONNECTOR_SYNC_JOB, connector_id))
     return {"job_id": job.id, "status": job.status}
 
 
@@ -277,6 +435,7 @@ async def create_credential(
     scope: str = Query(default=CredentialScope.READ.value),
     context: TenantContext = Depends(require_tenant_permission(CONNECTOR_MANAGE_CREDENTIALS)),
     credential_service: ConnectorCredentialService = Depends(_get_credential_service_or_503),
+    connector_service: ConnectorService = Depends(lambda: app_context.connector_service),
 ) -> Dict[str, Any]:
     """Create a connector credential for the trusted tenant.
 
@@ -314,11 +473,14 @@ async def create_credential(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Credential exceeds maximum length",
         )
+    credential_scope = _credential_scope(scope)
 
     try:
         result = await credential_service.create_credential(
-            context, provider_enum, credential_value, _credential_scope(scope)
+            context, provider_enum, credential_value, credential_scope
         )
+        if credential_scope is CredentialScope.READ:
+            await connector_service.resume_provider(context, provider_enum)
     except ConnectorCredentialError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -339,6 +501,7 @@ async def rotate_credential(
     scope: str = Query(default=CredentialScope.READ.value),
     context: TenantContext = Depends(require_tenant_permission(CONNECTOR_MANAGE_CREDENTIALS)),
     credential_service: ConnectorCredentialService = Depends(_get_credential_service_or_503),
+    connector_service: ConnectorService = Depends(lambda: app_context.connector_service),
 ) -> Dict[str, Any]:
     """Rotate a connector credential for the trusted tenant.
 
@@ -371,11 +534,14 @@ async def rotate_credential(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Credential exceeds maximum length",
         )
+    credential_scope = _credential_scope(scope)
 
     try:
         result = await credential_service.rotate_credential(
-            context, provider_enum, credential_value, _credential_scope(scope)
+            context, provider_enum, credential_value, credential_scope
         )
+        if credential_scope is CredentialScope.READ:
+            await connector_service.resume_provider(context, provider_enum)
     except ConnectorCredentialError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

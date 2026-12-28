@@ -209,10 +209,10 @@ async def execute_tool(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Tool execution is not permitted",
         )
-    except ToolExecutionError:
+    except ToolExecutionError as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Tool execution failed",
+            detail=exc.user_message or "Tool execution failed",
         )
 
     return {

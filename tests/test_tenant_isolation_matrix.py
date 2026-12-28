@@ -259,7 +259,7 @@ class TestAgentRunsIsolation:
 
 
 class TestConnectorsIsolation:
-    async def test_cross_tenant_connector_get_is_404(
+    async def test_another_companys_connector_does_not_exist(
         self, client, repositories, make_token, authorization_override
     ):
         tenant_a, token_a, tenant_b, token_b = await _two_tenants(
@@ -273,10 +273,31 @@ class TestConnectorsIsolation:
         assert created.status_code == 200
         connector_id = created.json()["id"]
 
-        response = client.get(
-            f"/tenants/{tenant_a.id}/connectors/{connector_id}", headers=_auth(token_a)
-        )
-        assert response.status_code == 404
+        path = f"/connectors/{connector_id}"
+        calls = [
+            ("PATCH", path, {"sync_minutes": 0}),
+            ("DELETE", path, None),
+            ("POST", f"{path}/sync", None),
+        ]
+        for method, path, body in calls:
+            for tenant_id, status in ((tenant_a.id, 404), (tenant_b.id, 403)):
+                response = client.request(
+                    method, f"/tenants/{tenant_id}{path}", headers=_auth(token_a), json=body
+                )
+                assert response.status_code == status, (method, path, response.text)
+        for method, path in (
+            ("GET", "/connectors/providers"),
+            ("POST", "/connectors/oauth/github/start"),
+        ):
+            response = client.request(
+                method, f"/tenants/{tenant_b.id}{path}", headers=_auth(token_a)
+            )
+            assert response.status_code == 403, (method, path, response.text)
+
+        (kept,) = client.get(f"/tenants/{tenant_b.id}/connectors", headers=_auth(token_b)).json()[
+            "items"
+        ]
+        assert (kept["status"], kept["sync"]["minutes"]) == ("active", 60)
 
     async def test_cross_tenant_connectors_excluded_from_list(
         self, client, repositories, make_token, authorization_override

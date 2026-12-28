@@ -27,13 +27,19 @@ from arc.repositories.tenancy import (
 )
 from arc.repositories.tools import PostgreSQLToolExecutionRepository
 from arc.repositories.webhook_events import PostgreSQLWebhookEventRepository
-from arc.security.authorization import CONNECTOR_SYNC, KNOWLEDGE_CREATE, SKILL_CREATE
+from arc.security.authorization import (
+    CONNECTOR_CREATE,
+    CONNECTOR_SYNC,
+    KNOWLEDGE_CREATE,
+    SKILL_CREATE,
+)
 from arc.security.encryption import EncryptionError, EncryptionService
 from arc.services.agent import AgentExecutionService
 from arc.services.approvals import HumanApprovalService
 from arc.services.capabilities import CapabilityService
 from arc.services.chunking import build_knowledge_chunker, get_chunking_settings
 from arc.services.connector_credentials import ConnectorCredentialService
+from arc.services.connector_oauth import ConnectorSignInService, check_oauth_settings
 from arc.services.connector_providers import (
     ConnectorCredentialStore,
     build_provider_registry,
@@ -47,12 +53,16 @@ from arc.services.external_actions import ExternalActionService
 from arc.services.intelligence import UnifiedIntelligenceService
 from arc.services.job_handlers import (
     APPROVAL_SWEEP_JOB,
+    CONNECTOR_DELETE_JOB,
+    CONNECTOR_SCHEDULE_JOB,
     CONNECTOR_SYNC_JOB,
     EXTRACTION_JOB,
     PRUNE_JOB,
     REINDEX_JOB,
     UPLOAD_JOB,
     WEBHOOK_SWEEP_JOB,
+    connector_delete_handler,
+    connector_schedule_handler,
     connector_sync_handler,
     extraction_handler,
     upload_handler,
@@ -78,6 +88,7 @@ logger = logging.getLogger(__name__)
 
 APPROVAL_SWEEP_SECONDS = 300
 WEBHOOK_SWEEP_SECONDS = 30
+CONNECTOR_SCHEDULE_SECONDS = 60
 PRUNE_SECONDS = 24 * 3600
 REINDEX_SECONDS = 3600
 KEEP_ENDED_JOBS = timedelta(days=30)
@@ -256,9 +267,16 @@ class Application:
         # separated by CredentialScope inside the credential service.
         connector_settings = get_connector_settings()
         provider_registry = build_provider_registry(connector_settings)
+        check_oauth_settings()
         credential_service = build_credential_service(self.repositories)
         if credential_service is not None:
             self.services["connector_credential_service"] = credential_service
+            self.services["connector_sign_in_service"] = ConnectorSignInService(
+                self.repositories["connector_credentials"],
+                credential_service,
+                self.services["connector_service"],
+                self.services["tenant_context_service"],
+            )
 
         # External actions are available only when credential storage is
         # configured. Without CONNECTOR_ENCRYPTION_KEY there is nowhere to
@@ -463,8 +481,13 @@ class Application:
 
         jobs.register(
             CONNECTOR_SYNC_JOB,
-            connector_sync_handler(tenant_contexts, self.services["connector_sync_service"]),
+            connector_sync_handler(tenant_contexts, self.services["connector_sync_service"], jobs),
             permission=CONNECTOR_SYNC,
+        )
+        jobs.register(
+            CONNECTOR_DELETE_JOB,
+            connector_delete_handler(tenant_contexts, self.services["connector_sync_service"]),
+            permission=CONNECTOR_CREATE,
         )
         # Not retryable by hand: the file is deleted when the job ends.
         jobs.register(
@@ -498,7 +521,10 @@ class Application:
             # A migration or a change of embedding model can leave documents unsearchable.
             await self.services["retrieval_service"].rebuild_missing_chunks()
 
+        schedule_connectors = connector_schedule_handler(self.repositories["connector"], jobs)
+
         for kind, handler, seconds in (
+            (CONNECTOR_SCHEDULE_JOB, schedule_connectors, CONNECTOR_SCHEDULE_SECONDS),
             (REINDEX_JOB, reindex, REINDEX_SECONDS),
             (PRUNE_JOB, prune_jobs, PRUNE_SECONDS),
             (APPROVAL_SWEEP_JOB, expire_approvals, APPROVAL_SWEEP_SECONDS),

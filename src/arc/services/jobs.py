@@ -123,6 +123,11 @@ class JobService:
         self._wake.set()
         return job
 
+    async def hurry(self, tenant_id: str, unique_key: str) -> None:
+        """Run a waiting job now instead of when it was postponed to."""
+        await self.repository.hurry(tenant_id, unique_key, self._clock())
+        self._wake.set()
+
     async def retry(self, tenant_id: str, job_id: str, user_id: str) -> Optional[Job]:
         job = await self.repository.retry(tenant_id, job_id, user_id, self._clock())
         self._wake.set()

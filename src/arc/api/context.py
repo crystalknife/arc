@@ -4,6 +4,7 @@ from arc.services.agent import AgentExecutionService
 from arc.services.connector_credentials import (
     ConnectorCredentialService,
 )
+from arc.services.connector_oauth import ConnectorSignInService
 from arc.services.connector_sync import ConnectorSyncService
 from arc.services.connectors import ConnectorService
 from arc.services.domain import (
@@ -92,6 +93,10 @@ class ApplicationContext:
     @property
     def connector_credential_service(self) -> ConnectorCredentialService:
         return self.services.get("connector_credential_service")
+
+    @property
+    def connector_sign_in_service(self) -> ConnectorSignInService:
+        return self.services.get("connector_sign_in_service")
 
     @property
     def job_service(self) -> JobService:

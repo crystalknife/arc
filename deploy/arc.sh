@@ -237,6 +237,7 @@ write_settings() {
             line JWT_SECRET "$(random_hex 32)"
             line CONNECTOR_ENCRYPTION_KEY "$(head -c 32 /dev/urandom | base64)"
             line CONNECTOR_PROVIDER_MODE live
+            line CONNECTOR_REDIRECT_URI "$url/api/auth/connectors/callback"
             line PLATFORM_ADMIN_EMAIL "$email"
             line GOOGLE_CLIENT_ID "$google_id"
             line GOOGLE_CLIENT_SECRET "$GOOGLE_CLIENT_SECRET"

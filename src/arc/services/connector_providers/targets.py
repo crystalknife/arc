@@ -1,7 +1,6 @@
 """Strict provider endpoint allowlist (SSRF protection).
 
-Arc supports exactly the ADR-002 providers (GitHub, Slack, Linear), and
-every outbound request goes to one of the code-defined endpoints below.
+Every outbound request goes to one of the code-defined endpoints below.
 Tenant input never selects a network destination: connector targets are
 names (``owner/repo``, channel name, team key) validated separately.
 
@@ -13,13 +12,15 @@ or a future tenant-supplied URL can never reach an unapproved host.
 Denied by construction:
 
 - any scheme other than ``https``
-- any host that is not an exact approved provider host
+- any host that is not an exact approved provider host, or for Salesforce, which
+  gives each customer an address, a host under ``my.salesforce.com``
 - IP literals (including private ranges, loopback, and the cloud
   metadata address ``169.254.169.254``)
 - localhost and internal DNS names (they are not approved hosts)
 - userinfo embedded in the URL
 """
 
+import re
 from typing import Dict, FrozenSet, Mapping
 
 from arc.domain.models import ConnectorProvider
@@ -29,7 +30,13 @@ APPROVED_PROVIDER_HOSTS: Dict[ConnectorProvider, FrozenSet[str]] = {
     ConnectorProvider.GITHUB: frozenset({"api.github.com"}),
     ConnectorProvider.SLACK: frozenset({"slack.com"}),
     ConnectorProvider.LINEAR: frozenset({"api.linear.app"}),
+    ConnectorProvider.HUBSPOT: frozenset({"api.hubapi.com"}),
+    ConnectorProvider.SALESFORCE: frozenset({"login.salesforce.com", "test.salesforce.com"}),
+    ConnectorProvider.GOOGLE_DRIVE: frozenset({"www.googleapis.com", "oauth2.googleapis.com"}),
+    ConnectorProvider.GMAIL: frozenset({"gmail.googleapis.com", "oauth2.googleapis.com"}),
 }
+
+_SALESFORCE_CUSTOMER_HOST = re.compile(r"(?:[a-z0-9-]+\.)+my\.salesforce\.com")
 
 
 def assert_approved_provider_url(provider: ConnectorProvider, url: str) -> str:
@@ -52,7 +59,9 @@ def assert_approved_provider_url(provider: ConnectorProvider, url: str) -> str:
         raise ProviderValidationError("Provider URL has no host")
     if "@" in host:
         raise ProviderValidationError("Provider URL must not contain credentials")
-    if host not in APPROVED_PROVIDER_HOSTS[provider]:
+    if host not in APPROVED_PROVIDER_HOSTS[provider] and not (
+        provider is ConnectorProvider.SALESFORCE and _SALESFORCE_CUSTOMER_HOST.fullmatch(host)
+    ):
         raise ProviderValidationError("Provider URL is not an approved endpoint")
     return url
 

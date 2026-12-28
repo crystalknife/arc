@@ -74,6 +74,25 @@ worker:  claim (FOR UPDATE SKIP LOCKED) -> run_handler(tenant_id, ...) -> succee
 
 Model, embedding, PII and key-fetch calls are blocking libraries, so they always run in a worker thread (`call_llm`, `run_in_threadpool`).
 
+## Connectors
+
+```text
+schedule (each minute) -> connector.sync job -> adapter.fetch(cursor) -> PII guard -> document -> save cursor -> next page
+```
+
+- An adapter knows one provider and nothing else: it turns a cursor into a page of records, removed ids and the next cursor.
+  The loop in `services/connector_sync.py` is the same for all of them.
+- The cursor moves only after its page is stored, so a crash reads a page twice and never skips one. A job reads ten pages at
+  most, then queues the next.
+- `connector_records` lists what each connector brought in. That is how a full read finds what is gone at the source, and how
+  deleting a connector removes only its own documents.
+- Tokens are encrypted. ARC renews one shortly before it ends, and once more if the provider rejects it. A sign-in at a
+  provider is tied to the browser session, the company and the scope that started it (`services/connector_oauth.py`).
+- Requests go only to the hosts in `connector_providers/targets.py`. An address that a customer types in, for example of a
+  webhook receiver, is called through `security/outbound.py`, which refuses private networks.
+- To add a provider: an adapter with its fake, an entry in `registry.py`, `targets.py` and, for sign-in, `oauth.py`, and its
+  label in `frontend/src/pages/connectors/providers.js`.
+
 ## In production
 
 `deploy/compose.yml` runs three containers. Caddy serves the built web app, passes `/api/*` to the app without the

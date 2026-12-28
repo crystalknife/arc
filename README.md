@@ -147,7 +147,7 @@ ARC is planned as one product of thirteen modules. The status describes the code
 |---:|---|---|---|---|
 | 1 | Multi-tenant platform | Partial | Tenants, memberships, isolation in every query and again in Postgres, usage per tenant | Billing |
 | 2 | Enterprise SSO | Partial | Google sign-in, sessions, five roles stored per tenant | SAML, generic OIDC, SCIM |
-| 3 | Connector pack | Partial | GitHub, Slack and Linear read sync; posting to Slack | Salesforce, HubSpot, Google Workspace; scheduled sync |
+| 3 | Connector pack | Partial | GitHub, Slack, Linear, HubSpot, Salesforce, Google Drive and Gmail ([details](docs/capabilities/CONNECTORS.md)): sign-in or token, scheduled sync that follows changes and removals; posting to Slack and creating tickets after approval | Tests against live HubSpot, Salesforce and Google accounts |
 | 4 | Secure RAG | Partial | PDF, Word and text ingestion, hybrid search, citations, tenant filter | Permissions per document, audit log of questions |
 | 5 | Customer health dashboard | Early | Usage summary, component health | Adoption, SLA targets, alerts |
 | 6 | Webhook engine | Partial | Signatures, idempotency, retries, dead letters | Payload reaches the skill, outbound webhooks |
@@ -173,8 +173,8 @@ request ─► agent (at most 3 steps) ─► skill ─► tool gate ─► tool
                                                   └─► needs approval ─► a second person decides ─► runs once
 ```
 
-The backend is one FastAPI application on Postgres with pgvector, and the web app is React. A skill can call three tools
-today. `post_channel_message` really posts to Slack; `grant_temporary_access` and `check_service_health` are simulated,
+The backend is one FastAPI application on Postgres with pgvector, and the web app is React. A skill can call four tools
+today. `post_channel_message` really posts to Slack, `create_ticket` creates a HubSpot ticket or a Salesforce case; `grant_temporary_access` and `check_service_health` are simulated,
 and exist to exercise the approval path. A development start adds a simulated `open_task` for the demo skills.
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) describes the request path, the AI boundaries and the known limits.
 
@@ -217,6 +217,7 @@ scripts/              Measurement scripts
 | What gets built next | [`docs/ROADMAP.md`](docs/ROADMAP.md) |
 | Architecture, AI boundaries and known limits | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
 | Asking questions, skills, agent tools, approvals | [`ASK_ARC.md`](docs/capabilities/ASK_ARC.md), [`SKILLS.md`](docs/capabilities/SKILLS.md), [`AGENT_TOOLS.md`](docs/capabilities/AGENT_TOOLS.md), [`APPROVALS.md`](docs/capabilities/APPROVALS.md) |
+| Connecting Slack, HubSpot, Salesforce, Google and others | [`CONNECTORS.md`](docs/capabilities/CONNECTORS.md) |
 | Measurements | [`PII_SPACY_MODEL.md`](docs/evaluation/PII_SPACY_MODEL.md), [`RELEVANCE_FLOOR.md`](docs/evaluation/RELEVANCE_FLOOR.md) |
 | Decision records | [`docs/decisions/`](docs/decisions/README.md) |
 | Running ARC for real | [`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) |
@@ -232,7 +233,7 @@ knowledge, cited answers, skills drafted from documents and run by an agent, app
 self-hosting with one command. What ARC still lacks is what makes it a product:
 
 - enterprise sign-in and permissions per document;
-- connectors for the systems companies use most, and measured results with real models.
+- connectors tested against live accounts, and measured results with real models.
 
 ## Contributing
 

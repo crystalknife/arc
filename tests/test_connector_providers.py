@@ -15,6 +15,7 @@ Security invariants under test:
 """
 
 import json
+import time
 import uuid
 
 import httpx
@@ -25,6 +26,7 @@ from arc.services.connector_providers.base import (
     ProviderAction,
     ProviderAuthError,
     ProviderCredential,
+    ProviderCursorExpired,
     ProviderRateLimitError,
     ProviderRecord,
     ProviderResponseError,
@@ -63,6 +65,10 @@ ALL_PROVIDERS = {
     ConnectorProvider.GITHUB,
     ConnectorProvider.SLACK,
     ConnectorProvider.LINEAR,
+    ConnectorProvider.HUBSPOT,
+    ConnectorProvider.SALESFORCE,
+    ConnectorProvider.GOOGLE_DRIVE,
+    ConnectorProvider.GMAIL,
 }
 
 
@@ -570,6 +576,7 @@ class TestLinearAdapter:
                         "issues": {
                             "nodes": [
                                 {
+                                    "id": "9d1f0b7e",
                                     "identifier": "ABC-1",
                                     "title": "Fix bug",
                                     "description": "Details",
@@ -586,7 +593,9 @@ class TestLinearAdapter:
             "abc",
         )
         assert len(result.records) == 1
-        assert result.records[0].source_id == "linear-ABC-1"
+        # The key changes when an issue moves to another team, the id does not.
+        assert result.records[0].source_id == "linear-9d1f0b7e"
+        assert result.records[0].legacy_source_id == "linear-ABC-1"
         assert result.records[0].title == "Fix bug"
         assert "Details" in result.records[0].content
 
@@ -638,6 +647,7 @@ class TestProviderTargetAllowlist:
             (ConnectorProvider.GITHUB, "https://api.github.com/repos/a/b/issues"),
             (ConnectorProvider.SLACK, "https://slack.com/api/conversations.list"),
             (ConnectorProvider.LINEAR, "https://api.linear.app/graphql"),
+            (ConnectorProvider.SALESFORCE, "https://acme--uat.sandbox.my.salesforce.com/services"),
         ],
     )
     def test_approved_provider_urls_are_allowed(self, provider, url):
@@ -647,6 +657,11 @@ class TestProviderTargetAllowlist:
         "provider,url",
         [
             (ConnectorProvider.GITHUB, "http://api.github.com/repos/a/b/issues"),
+            (ConnectorProvider.SALESFORCE, "https://my.salesforce.com/services"),
+            (ConnectorProvider.SALESFORCE, "https://acme.my.salesforce.com.evil.com/services"),
+            (ConnectorProvider.SALESFORCE, "https://evil.com?.my.salesforce.com/services"),
+            (ConnectorProvider.SALESFORCE, "https://acme.my.salesforce.com:8443/services"),
+            (ConnectorProvider.GITHUB, "https://acme.my.salesforce.com/services"),
             (ConnectorProvider.GITHUB, "https://api.github.com@evil.com/repos/a/b"),
             (ConnectorProvider.GITHUB, "https://localhost/repos/a/b"),
             (ConnectorProvider.GITHUB, "https://127.0.0.1/repos/a/b"),
@@ -719,7 +734,7 @@ class TestProviderErrorMapping:
     """Provider failures normalize into controlled errors (no raw
     provider responses, bodies, or secrets reach callers)."""
 
-    @pytest.mark.parametrize("status", [404, 409, 502, 503])
+    @pytest.mark.parametrize("status", [409, 502, 503])
     async def test_github_unexpected_statuses_map_to_transport_error(self, status):
         def handler(request):
             return httpx.Response(status, json={"message": "raw provider body"})
@@ -728,6 +743,20 @@ class TestProviderErrorMapping:
             await GitHubProviderAdapter(
                 client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
             ).fetch(
+                ProviderCredential(provider=ConnectorProvider.GITHUB, token="t"),
+                "example/acme",
+            )
+
+    @pytest.mark.parametrize("status", [301, 404, 410])
+    async def test_github_says_when_a_repository_cannot_be_opened(self, status):
+        """A wrong name is for the person to fix, so it must not look like an outage."""
+        adapter = GitHubProviderAdapter(
+            client=httpx.AsyncClient(
+                transport=httpx.MockTransport(lambda request: httpx.Response(status, json={}))
+            )
+        )
+        with pytest.raises(ProviderValidationError):
+            await adapter.fetch(
                 ProviderCredential(provider=ConnectorProvider.GITHUB, token="t"),
                 "example/acme",
             )
@@ -1125,3 +1154,183 @@ class TestProviderModeGate:
             )
             for p in (ConnectorProvider.GITHUB, ConnectorProvider.SLACK, ConnectorProvider.LINEAR)
         )
+
+
+class TestIncrementalReads:
+    """How each adapter goes on from its cursor. Reply bodies follow the providers' documentation;
+    no real account was available."""
+
+    def _reader(self, adapter, replies):
+        """Fetch with scripted replies; ``seen`` collects the requests."""
+        seen = []
+
+        def handler(request):
+            seen.append(request)
+            return replies.pop(0)
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        reader = adapter(client=client)
+
+        async def fetch(target, cursor=None, limit=2):
+            credential = ProviderCredential(provider=reader.provider, token="t")
+            return await reader.fetch(credential, target, cursor, limit)
+
+        return fetch, seen
+
+    def _issue(self, number, updated_at):
+        return {"number": number, "title": "t", "body": "b", "updated_at": updated_at}
+
+    async def test_github_continues_from_the_last_change(self):
+        fetch, seen = self._reader(
+            GitHubProviderAdapter,
+            [
+                httpx.Response(
+                    200,
+                    json=[
+                        self._issue(1, "2026-01-01T00:00:00Z"),
+                        self._issue(2, "2026-01-02T00:00:00Z"),
+                    ],
+                ),
+                # A full page of the same second: only the page number moves on.
+                httpx.Response(
+                    200,
+                    json=[
+                        self._issue(2, "2026-01-02T00:00:00Z"),
+                        self._issue(3, "2026-01-02T00:00:00Z"),
+                    ],
+                ),
+                httpx.Response(200, json=[self._issue(4, "2026-01-02T00:10:00Z")]),
+                httpx.Response(200, json=[]),
+            ],
+        )
+        first = await fetch("a/b")
+        second = await fetch("a/b", first.cursor)
+        third = await fetch("a/b", second.cursor)
+        assert [first.has_more, second.has_more, third.has_more] == [True, True, False]
+        asked = [(r.url.params.get("since"), r.url.params["page"]) for r in seen]
+        assert asked == [
+            (None, "1"),
+            ("2026-01-02T00:00:00Z", "1"),
+            ("2026-01-02T00:00:00Z", "2"),
+        ]
+        assert {(r.url.params["sort"], r.url.params["direction"]) for r in seen} == {
+            ("updated", "asc")
+        }
+        # The next sync overlaps by five minutes, and a quiet one keeps its place.
+        quiet = await fetch("a/b", third.cursor)
+        assert seen[-1].url.params["since"] == "2026-01-02T00:05:00Z"
+        assert (quiet.cursor, quiet.has_more) == (third.cursor, False)
+
+    async def test_github_403_is_a_rate_limit_when_it_says_so(self):
+        reset = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(time.time()) + 600)}
+        fetch, _ = self._reader(
+            GitHubProviderAdapter,
+            [
+                httpx.Response(403, headers={"Retry-After": "30"}),
+                httpx.Response(403, headers=reset),
+                httpx.Response(403),
+            ],
+        )
+        with pytest.raises(ProviderRateLimitError) as limit:
+            await fetch("a/b")
+        assert limit.value.retry_after == 30
+        with pytest.raises(ProviderRateLimitError) as limit:
+            await fetch("a/b")
+        assert 590 < limit.value.retry_after <= 600
+        with pytest.raises(ProviderAuthError):
+            await fetch("a/b")
+
+    async def test_slack_reads_back_to_the_last_sync(self):
+        def history(ts, next_cursor=""):
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "messages": [{"text": "x", "ts": ts}],
+                    "response_metadata": {"next_cursor": next_cursor},
+                },
+            )
+
+        channels = {"ok": True, "channels": [{"id": "C1", "name": "ops"}]}
+        fetch, seen = self._reader(
+            SlackProviderAdapter,
+            [
+                httpx.Response(200, json=channels),
+                history("1700200000.000001", "p2"),
+                history("1700100000.000001"),
+                httpx.Response(200, json={"ok": True, "messages": []}),
+                httpx.Response(200, json={"ok": False, "error": "invalid_cursor"}),
+                httpx.Response(429, headers={"Retry-After": "42"}),
+            ],
+        )
+        first = await fetch("ops")
+        second = await fetch("ops", first.cursor)
+        assert (first.has_more, second.has_more) == (True, False)
+        assert seen[2].url.params["cursor"] == "p2"
+        # One day before the newest message, although the last page ended with an older one.
+        quiet = await fetch("ops", second.cursor)
+        assert seen[3].url.params["oldest"] == "1700113600.000001"
+        assert "cursor" not in seen[3].url.params
+        assert quiet.cursor == second.cursor
+        with pytest.raises(ProviderCursorExpired):
+            await fetch("ops", first.cursor)
+        with pytest.raises(ProviderRateLimitError) as limit:
+            await fetch("ops", second.cursor)
+        assert limit.value.retry_after == 42
+
+    async def test_linear_reports_trashed_issues_and_overlaps(self):
+        def issues(*nodes, end=None):
+            page = {"hasNextPage": end is not None, "endCursor": end}
+            return httpx.Response(
+                200, json={"data": {"issues": {"pageInfo": page, "nodes": list(nodes)}}}
+            )
+
+        def node(issue_id, updated_at, **more):
+            return {
+                "id": issue_id,
+                "identifier": f"ENG-{issue_id}",
+                "title": "t",
+                "updatedAt": updated_at,
+                **more,
+            }
+
+        fetch, seen = self._reader(
+            LinearProviderAdapter,
+            [
+                issues(node("1", "2026-01-02T00:10:00.123Z"), end="e1"),
+                issues(node("2", "2026-01-01T00:00:00.000Z", trashed=True)),
+                issues(),
+                httpx.Response(
+                    400,
+                    headers={"Retry-After": "5"},
+                    json={"errors": [{"extensions": {"code": "RATELIMITED"}}]},
+                ),
+            ],
+        )
+        first = await fetch("ENG")
+        second = await fetch("ENG", first.cursor)
+        assert (first.has_more, second.has_more) == (True, False)
+        assert (second.records, second.deleted) == ([], ("linear-2",))
+        quiet = await fetch("ENG", second.cursor)
+        asked = [json.loads(request.content)["variables"] for request in seen]
+        assert [variables["after"] for variables in asked] == [None, "e1", None]
+        assert asked[2]["since"] == "2026-01-02T00:05:00Z"
+        assert quiet.cursor == second.cursor
+        with pytest.raises(ProviderRateLimitError) as limit:
+            await fetch("ENG", second.cursor)
+        assert limit.value.retry_after == 5
+
+    @pytest.mark.parametrize(
+        "adapter, target",
+        [
+            (GitHubProviderAdapter, "a/b"),
+            (SlackProviderAdapter, "ops"),
+            (LinearProviderAdapter, "ENG"),
+        ],
+    )
+    async def test_an_unreadable_cursor_starts_over(self, adapter, target):
+        fetch, seen = self._reader(adapter, [])
+        for cursor in ("nonsense", "[]", "{}"):
+            with pytest.raises(ProviderCursorExpired):
+                await fetch(target, cursor)
+        assert seen == []

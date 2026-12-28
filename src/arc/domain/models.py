@@ -25,6 +25,9 @@ class ConnectorProvider(str, Enum):
     GITHUB = "github"
     GOOGLE_DRIVE = "google_drive"
     LINEAR = "linear"
+    HUBSPOT = "hubspot"
+    SALESFORCE = "salesforce"
+    GMAIL = "gmail"
 
 
 class CredentialScope(str, Enum):
@@ -284,6 +287,17 @@ class ConnectorConfig:
     status: ConnectorStatus = ConnectorStatus.ACTIVE
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    #: Where the next read starts; None reads from the beginning.
+    sync_cursor: Optional[str] = None
+    #: Set while everything is read from the beginning.
+    read_started_at: Optional[datetime] = None
+    last_full_read_at: Optional[datetime] = None
+    #: Minutes between scheduled syncs; 0 is off.
+    sync_minutes: int = 60
+    next_sync_at: Optional[datetime] = None
+    failed_syncs: int = 0
+    #: Why the schedule waits for a person to connect again.
+    stopped_reason: Optional[str] = None
 
     def __post_init__(self):
         if not self.id:

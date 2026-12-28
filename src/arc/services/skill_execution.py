@@ -439,7 +439,9 @@ class SkillExecutionService:
             ) from exc
         except ToolExecutionError as exc:
             raise _Stop(
-                SkillExecutionStatus.FAILED, "execution_error", f"The tool {step.tool} failed."
+                SkillExecutionStatus.FAILED,
+                "execution_error",
+                exc.user_message or f"The tool {step.tool} failed.",
             ) from exc
         session.approval_message = None
         session.values["steps"][step.id] = result.output

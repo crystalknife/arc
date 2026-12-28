@@ -86,6 +86,13 @@ It shows how many rows will go, asks you to type the company id again (or pass `
 company only. Accounts that belong to no other company are removed too. This also deletes the company's audit records; to
 stop a customer but keep them, suspend the company in the web app instead.
 
+## Connect other systems
+
+Administrators connect GitHub, Slack, Linear and HubSpot with a token from the provider, without any setup. To offer
+**Connect** for HubSpot, Salesforce, Google Drive and Gmail, create an app at the provider, add its id and secret to
+`deploy/.env` and run `bash deploy/arc.sh update`. [Connectors](capabilities/CONNECTORS.md#connecting) lists the settings and
+what to allow. The address to register there is `CONNECTOR_REDIRECT_URI` in the same file.
+
 ## Backups
 
 ```bash

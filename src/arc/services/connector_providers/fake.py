@@ -62,6 +62,19 @@ class _FakeAdapter:
         if self._failure == FAILURE_MALFORMED:
             raise ProviderResponseError("Fake provider returned a malformed response")
 
+    def _page(
+        self, records: list[ProviderRecord], cursor: Optional[str], limit: int
+    ) -> ProviderFetchResult:
+        """The cursor is the number of records read, so another sync finds nothing new."""
+        start = int(cursor or 0)
+        end = start + max(1, int(limit))
+        return ProviderFetchResult(
+            provider=self.provider,
+            records=records[start:end],
+            cursor=str(min(end, len(records))),
+            has_more=end < len(records),
+        )
+
 
 class FakeGitHubProvider(_FakeAdapter):
     """Deterministic fake GitHub client (issues for ``owner/repo``)."""
@@ -72,7 +85,8 @@ class FakeGitHubProvider(_FakeAdapter):
         self,
         credential: ProviderCredential,
         target: str,
-        limit: int = 25,
+        cursor: Optional[str] = None,
+        limit: int = 100,
     ) -> ProviderFetchResult:
         validate_github_target(target)
         self._maybe_fail()
@@ -123,7 +137,7 @@ class FakeGitHubProvider(_FakeAdapter):
                 container_id=target,
             ),
         ]
-        return ProviderFetchResult(provider=self.provider, records=records[: max(1, int(limit))])
+        return self._page(records, cursor, limit)
 
 
 class FakeSlackProvider(_FakeAdapter):
@@ -142,7 +156,8 @@ class FakeSlackProvider(_FakeAdapter):
         self,
         credential: ProviderCredential,
         target: str,
-        limit: int = 25,
+        cursor: Optional[str] = None,
+        limit: int = 100,
     ) -> ProviderFetchResult:
         validate_slack_target(target)
         self._maybe_fail()
@@ -179,7 +194,7 @@ class FakeSlackProvider(_FakeAdapter):
                 container_id=target,
             ),
         ]
-        return ProviderFetchResult(provider=self.provider, records=records[: max(1, int(limit))])
+        return self._page(records, cursor, limit)
 
     async def act(
         self,
@@ -217,7 +232,8 @@ class FakeLinearProvider(_FakeAdapter):
         self,
         credential: ProviderCredential,
         target: str,
-        limit: int = 25,
+        cursor: Optional[str] = None,
+        limit: int = 100,
     ) -> ProviderFetchResult:
         validate_linear_target(target)
         self._maybe_fail()
@@ -241,4 +257,4 @@ class FakeLinearProvider(_FakeAdapter):
                 url="https://linear.app/example/issue/ABC-102",
             ),
         ]
-        return ProviderFetchResult(provider=self.provider, records=records[: max(1, int(limit))])
+        return self._page(records, cursor, limit)

@@ -1,54 +1,46 @@
-"""Connector synchronization service (Person C connector slice).
+"""Connector synchronization: read a provider page by page into the Company Brain.
 
-Sync follows the ADR-001 ingestion boundary (Option A):
+    provider adapter -> KnowledgeService (PII guard) -> note the records -> save the cursor
 
-    Connector (GitHub/Slack/Linear)
-        -> provider adapter (validated, typed records)
-        -> Company Brain ingestion (KnowledgeService + PII Guard boundary)
-        -> tenant-scoped sync audit record
+- The cursor moves only after the records of its page are stored. A crash in between reads the
+  page again, and a record that did not change costs nothing.
+- A job reads a bounded number of pages, then the next job continues.
+- A record that cannot be stored is noted and the sync goes on. ARC reads the whole source again
+  after 1 hour, then 2, 4 and so on until it is stored, because no provider gives us one record by
+  its id. shortcut: a full read per retry, keep the cursor of the failed page if sources get large.
+- If nothing on a page can be stored, the fault is probably ours (embeddings down), so the page is
+  tried again. The last attempt notes its records and moves past it, so it blocks nothing for ever.
+- After a read from the beginning, a record that was not met is gone at the source. That read
+  happens once a week, because not every provider reports what was deleted.
 
-This PR establishes provider integration and synchronization only. It
-does NOT establish the final Company Brain knowledge identity model, RAG
-indexing/chunking/embedding/retrieval model, permission-aware retrieval
-model, or final knowledge deduplication model. Connector output is
-consumed by the existing Company Brain ingestion pipeline (through the
-KnowledgeService PII Guard boundary) and is available to the future
-ingestion layer as an upstream source.
-
-Sync deduplication is explicitly deferred: connector synchronization may
-observe the same provider record multiple times, and final knowledge
-deduplication/document identity are owned by the future Company Brain
-ingestion layer. This PR does not define a provider-record-id-to-document
-identity contract.
-
-The tenant boundary comes exclusively from the trusted ``TenantContext``.
-Provider credentials are never returned or logged; every attempt produces
-an observable tenant-scoped audit record containing safe metadata only
-(tenant, connector, provider, status, item count, generic error kind) and
-never raw provider content, PII, or secrets. All failures surface to the
-API as a single controlled error type.
+Failures carry a category and never provider text, content or a token.
 """
 
 import logging
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from arc.domain.models import (
+    ConnectorConfig,
     ConnectorProvider,
+    ConnectorStatus,
     ConnectorSyncRecord,
     ConnectorSyncStatus,
     KnowledgeSource,
     TenantContext,
 )
 from arc.repositories import ConnectorRepository, ConnectorSyncRepository
-from arc.services.connector_credentials import ConnectorCredentialService
+from arc.services.connector_credentials import ConnectorCredentialService, call_provider
 from arc.services.connector_providers.base import (
     ProviderAuthError,
     ProviderCredential,
+    ProviderCursorExpired,
     ProviderError,
+    ProviderFetchResult,
     ProviderRateLimitError,
+    ProviderReconnectError,
     ProviderResponseError,
     ProviderTransportError,
     ProviderValidationError,
@@ -65,12 +57,22 @@ from arc.services.pii import PiiGuardError
 logger = logging.getLogger("arc.connector_sync")
 
 
+PAGES_PER_JOB = 10
+# Slack, GitHub and Linear do not report everything that was deleted or moved.
+FULL_READ_EVERY = timedelta(days=7)
+# A provider's word on when to come back is taken within these bounds.
+_MAX_WAIT = timedelta(days=1)
+
+
 class ConnectorSyncError(Exception):
     """Controlled failure of a connector synchronization attempt."""
 
-    def __init__(self, message: str, error_kind: str):
+    def __init__(self, message: str, error_kind: str, retry_at: Optional[datetime] = None):
         super().__init__(message)
         self.error_kind = error_kind
+        self.retry_at = retry_at
+        #: Pages were stored before it failed, so another attempt goes on from there.
+        self.progressed = False
 
 
 @dataclass(frozen=True)
@@ -90,11 +92,14 @@ class ConnectorSyncResult:
     provider: ConnectorProvider
     items_fetched: int
     items: List[ConnectorSyncItem] = field(default_factory=list)
+    #: There is more to read right now: queue another job.
+    more: bool = False
 
 
 _ERROR_KINDS = {
     ProviderValidationError: "invalid_target",
     ProviderAuthError: "auth_failed",
+    ProviderReconnectError: "reconnect_needed",
     ProviderRateLimitError: "rate_limited",
     ProviderTransportError: "transport_error",
     ProviderResponseError: "invalid_provider_response",
@@ -103,10 +108,39 @@ _ERROR_KINDS = {
 _INGEST_ERRORS = (
     (PiiGuardError, "pii_guard_failed", "Connector content failed the PII guard"),
     (EmbeddingError, "embedding_failed", "Connector content could not be indexed"),
-    (AiQuotaError, "ai_limit_reached", "The AI usage limit is used up. Sync again later"),
     (ValueError, "invalid_record", "Connector synchronization failed"),
     (Exception, "ingestion_failed", "Connector synchronization failed"),
 )
+
+
+@dataclass
+class _Progress:
+    pages: int = 0
+
+
+def _controlled(exc: Exception) -> ConnectorSyncError:
+    """The category of a failure, without the text of the original."""
+    now = datetime.now(timezone.utc)
+    if isinstance(exc, ConnectorSyncError):
+        return exc
+    if isinstance(exc, AiQuotaError):
+        return ConnectorSyncError(
+            "The AI usage limit is used up. Sync again later", "ai_limit_reached", exc.resets_at
+        )
+    if isinstance(exc, ProviderError):
+        retry_at = None
+        if isinstance(exc, ProviderRateLimitError) and exc.retry_after is not None:
+            wait = min(max(exc.retry_after, 1), _MAX_WAIT.total_seconds())
+            retry_at = now + timedelta(seconds=wait)
+        return ConnectorSyncError(
+            "Connector synchronization failed",
+            _ERROR_KINDS.get(type(exc), "provider_error"),
+            retry_at,
+        )
+    kind, message = next(
+        (kind, text) for error_type, kind, text in _INGEST_ERRORS if isinstance(exc, error_type)
+    )
+    return ConnectorSyncError(message, kind)
 
 
 class ConnectorSyncService:
@@ -145,84 +179,199 @@ class ConnectorSyncService:
 
         return await self.connector_repo.get_by_id(connector_id, context.tenant_id)
 
-    async def sync(self, context: TenantContext, connector_id: str) -> ConnectorSyncResult:
-        """Synchronize one tenant-owned connector.
+    async def sync(
+        self, context: TenantContext, connector_id: str, last_attempt: bool = True
+    ) -> ConnectorSyncResult:
+        """Read what is new in one connector of this tenant, up to ``PAGES_PER_JOB`` pages.
 
-        Flow: tenant-scoped connector lookup -> adapter selection ->
-        credential resolution -> provider fetch -> validated records ->
-        Company Brain ingestion (PII boundary) -> success audit record.
-        Any controlled failure produces a failed audit record and raises
-        ``ConnectorSyncError``; ``NotFoundError`` from the connector lookup
-        propagates unchanged so the API can return a safe 404.
+        Any controlled failure is recorded and raised as ``ConnectorSyncError``. ``NotFoundError``
+        passes through, so the API can answer 404. ``last_attempt`` False means the caller will
+        try again soon.
         """
         config = await self.find(context, connector_id)
+        items: List[ConnectorSyncItem] = []
+        progress = _Progress()
+        try:
+            more = await self._read(context, config, last_attempt, items, progress)
+        except Exception as exc:
+            error = _controlled(exc)
+            error.progressed = progress.pages > 0
+            await self._record_failure(context, config, error.error_kind)
+            raise error from exc
+        await self._record_success(context, config, len(items))
+        return ConnectorSyncResult(
+            connector_id=config.id,
+            provider=config.provider,
+            items_fetched=len(items),
+            items=items,
+            more=more,
+        )
 
+    async def _read(
+        self,
+        context: TenantContext,
+        config: ConnectorConfig,
+        last_attempt: bool,
+        items: List[ConnectorSyncItem],
+        progress: "_Progress",
+    ) -> bool:
+        """Store pages and move the cursor. True when there is more to read."""
+        if config.status is not ConnectorStatus.ACTIVE:
+            raise ConnectorSyncError("This connector is switched off", "connector_off")
         adapter = self.registry.get(config.provider)
         if adapter is None:
-            await self._record_failure(context, config, "unsupported_provider")
             raise ConnectorSyncError("Connector provider is not supported", "unsupported_provider")
 
-        # Credential resolution: DB credential takes precedence over ENV.
-        # DB credentials (V2-ADR-015) are encrypted at rest and decrypted
-        # narrowly for this execution only. ENV fallback remains available
-        # for development.
-        token = None
+        cursor = config.sync_cursor
+        from_beginning = config.read_started_at is not None
+        last_full = config.last_full_read_at
+        if not from_beginning and (
+            cursor is None
+            or (last_full is not None and datetime.now(timezone.utc) - last_full > FULL_READ_EVERY)
+            or await self.sync_repo.retry_due(context.tenant_id, config.id)
+        ):
+            await self.connector_repo.start_over(config.id, context.tenant_id)
+            cursor, from_beginning = None, True
+
+        for _ in range(PAGES_PER_JOB):
+            try:
+                page = await call_provider(
+                    lambda rejected: self._credential(context, config, rejected),
+                    lambda credential, at=cursor: adapter.fetch(credential, config.target, at),
+                )
+            except ProviderCursorExpired as exc:
+                await self.connector_repo.start_over(config.id, context.tenant_id)
+                if from_beginning:
+                    # It expired during the same long read before: back off instead of looping.
+                    raise ConnectorSyncError(
+                        "Connector synchronization failed", "cursor_expired"
+                    ) from exc
+                cursor, from_beginning = None, True
+                continue
+            if page.has_more and page.cursor == cursor:
+                raise ProviderResponseError("The provider repeats the same page")
+
+            blocked = await self._store_page(context, config, page, last_attempt)
+            if not await self.connector_repo.save_cursor(
+                config.id, context.tenant_id, cursor, page.cursor
+            ):
+                return True  # connected again meanwhile: the next job starts with the new account
+            if blocked is not None:
+                raise blocked
+            items.extend(
+                ConnectorSyncItem(source_id=record.source_id, title=record.title, url=record.url)
+                for record in page.records
+            )
+            cursor = page.cursor
+            progress.pages += 1
+            if not page.has_more:
+                # Without a cursor the adapter does not promise that this was everything.
+                if from_beginning and cursor is not None:
+                    for source_id in await self.sync_repo.unseen(context.tenant_id, config.id):
+                        await self._remove_record(context, config, source_id)
+                await self.connector_repo.sync_finished(config.id, context.tenant_id)
+                return False
+        return True
+
+    async def _credential(
+        self, context: TenantContext, config: ConnectorConfig, rejected: Optional[str]
+    ) -> ProviderCredential:
+        """The stored credential, else the one from the environment (development)."""
         if self._credential_service is not None:
             try:
-                token = await self._credential_service.resolve_credential(
-                    context.tenant_id, config.provider
+                credential = await self._credential_service.provider_credential(
+                    context.tenant_id, config.provider, rejected=rejected
                 )
+            except ProviderError:
+                raise
             except Exception as exc:
-                # Infrastructure failure, not a missing credential: audit it
-                # distinctly so it is never mistaken for "not configured".
-                await self._record_failure(context, config, "credential_resolution_failed")
+                # Infrastructure failure, never to be mistaken for "not configured".
                 raise ConnectorSyncError(
                     "Connector credential resolution failed", "credential_resolution_failed"
                 ) from exc
+            if credential is not None:
+                return credential
+        token = self.credential_store.get(context.tenant_id, config.provider)
         if token is None:
-            token = self.credential_store.get(context.tenant_id, config.provider)
-        if token is None:
-            await self._record_failure(context, config, "missing_credential")
             raise ConnectorSyncError(
                 "Connector credentials are not configured", "missing_credential"
             )
+        return ProviderCredential(provider=config.provider, token=token)
 
-        credential = ProviderCredential(provider=config.provider, token=token)
-        try:
-            result = await adapter.fetch(credential, config.target)
-        except ProviderError as exc:
-            error_kind = _ERROR_KINDS.get(type(exc), "provider_error")
-            await self._record_failure(context, config, error_kind)
-            raise ConnectorSyncError("Connector synchronization failed", error_kind) from exc
-
-        first_error: Optional[Exception] = None
-        for record in result.records:
+    async def _store_page(
+        self,
+        context: TenantContext,
+        config: ConnectorConfig,
+        page: ProviderFetchResult,
+        last_attempt: bool,
+    ) -> Optional[Exception]:
+        """Store the records of one page. Returns the error when none could be stored."""
+        failed: dict[str, bool] = {}
+        errors: List[Exception] = []
+        for record in page.records:
             try:
                 await self._ingest_record(context, config, record)
+                failed[record.source_id] = False
+            except AiQuotaError:
+                raise  # it would stop every record: the page is read again after the reset
             except Exception as exc:
                 # One bad record must not lose the others. Type only: messages may quote content.
                 logger.warning(
                     "connector_record_failed connector=%s error=%s", config.id, type(exc).__name__
                 )
-                first_error = first_error or exc
-        if first_error is not None:
-            error_kind, message = next(
-                (kind, text)
-                for error_type, kind, text in _INGEST_ERRORS
-                if isinstance(first_error, error_type)
-            )
-            await self._record_failure(context, config, error_kind)
-            raise ConnectorSyncError(message, error_kind) from first_error
+                failed[record.source_id] = True
+                errors.append(exc)
+        # A ValueError is about the record itself. Anything else on every record is about us.
+        blocked = (
+            errors[0]
+            if errors
+            and len(errors) == len(page.records)
+            and not any(isinstance(error, ValueError) for error in errors)
+            else None
+        )
+        if blocked is not None and not last_attempt:
+            raise blocked
+        if failed:
+            await self.sync_repo.note_records(context.tenant_id, config.id, failed)
+        for source_id in page.deleted:
+            await self._remove_record(context, config, source_id)
+        return blocked
 
-        await self._record_success(context, config, len(result.records))
-        return ConnectorSyncResult(
-            connector_id=config.id,
-            provider=config.provider,
-            items_fetched=len(result.records),
-            items=[
-                ConnectorSyncItem(source_id=record.source_id, title=record.title, url=record.url)
-                for record in result.records
-            ],
+    async def _remove_record(
+        self, context: TenantContext, config: ConnectorConfig, source_id: str
+    ) -> None:
+        """Remove what one record became, unless another connector still brings it in."""
+        if not await self.sync_repo.held_elsewhere(context.tenant_id, config.id, source_id):
+            await self.knowledge_service.delete_by_external_id(
+                context,
+                KnowledgeSource.INTERNAL_KNOWLEDGE,
+                build_connector_external_id(config.provider, source_id),
+            )
+        await self.sync_repo.forget_record(context.tenant_id, config.id, source_id)
+
+    async def remove_connector(
+        self, context: TenantContext, connector_id: str, keep_documents: bool
+    ) -> None:
+        """Delete a connector and, unless they are kept, the documents only it brought in.
+
+        shortcut: documents synced before connectors kept a list of their records stay until the
+        connector has read its source once more.
+        """
+        config = await self.connector_repo.get_by_id(connector_id, context.tenant_id)
+        if not keep_documents:
+            for source_id in await self.sync_repo.source_ids(context.tenant_id, config.id):
+                await self._remove_record(context, config, source_id)
+        await self.connector_repo.delete(config.id, context.tenant_id)
+
+    async def gave_up(self, context: TenantContext, connector_id: str, error_kind: str) -> None:
+        """Plan the next sync after a job failed for good."""
+        config = await self.connector_repo.get_by_id(connector_id, context.tenant_id)
+        # A single rejection can be a hiccup or one closed channel; three in a row are not.
+        stop = error_kind in ("missing_credential", "reconnect_needed") or (
+            error_kind == "auth_failed" and config.failed_syncs >= 2
+        )
+        await self.connector_repo.sync_gave_up(
+            config.id, context.tenant_id, error_kind if stop else None
         )
 
     async def _ingest_record(self, context: TenantContext, config, record) -> None:
