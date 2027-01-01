@@ -31,7 +31,7 @@
   },
   "devDependencies": {
     "@fontsource-variable/geist": "^5.3.1",
-    "@fontsource-variable/geist-mono": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^6.0.1",
     "@fontsource/special-gothic-expanded-one": "^5.3.1",
     "@playwright/test": "^1.66.1",
     "@testing-library/jest-dom": "^8.0.0",
